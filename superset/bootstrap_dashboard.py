@@ -1,10 +1,14 @@
-"""Bootstrap the 'Brazil Economy - Visao Geral' dashboard on any Superset instance.
+"""Bootstrap the 'Economia Brasileira' dashboard on any Superset instance.
 
 Dashboard-as-code, executed INSIDE the superset container with the app's own
 ORM (the REST API path breaks when AUTH_ROLE_PUBLIC is set: JWT-authenticated
 POSTs resolve the current user as anonymous and fail to assign ownership).
 Target: Superset 6.1.0 (see docker-compose.yml). When upgrading Superset,
 re-verify the anonymous Public permission set below (security finding M1).
+
+The dashboard is organised by QUESTION, one tab each ("A inflação está dentro
+da meta?"), instead of by data source. Every tab opens with the question and a
+one-line answer computed from the data, followed by the charts that support it.
 
 Usage:
     docker compose exec -T \
@@ -37,130 +41,507 @@ DATASETS = [
     "fct_taylor_mensal",
     "fct_fundos_pl_consolidado_mensal",
 ]
+
+# Friendly column headers as Superset column labels (verbose_name), applied after
+# each dataset syncs its columns. This lets marts keep lowercase/unquoted physical
+# names — which dbt tests and OpenMetadata's dbt connector require — while tables
+# still render nice headers. (fct_pix_per_capita_rank used quoted "Estado"/"Região"
+# aliases before; that broke the OM test-case sync with `Invalid column name`.)
+COLUMN_LABELS = {
+    "fct_pix_per_capita_rank": {"estado": "Estado", "sigla_regiao": "Região"},
+    "fct_pix_uf_mensal": {"estado": "Estado", "sigla_regiao": "Região"},
+    "vw_pix_per_capita_top10": {"estado": "Estado", "regiao_nome": "Região"},
+}
 DASH_TITLE = "Economia Brasileira"
 DASH_SLUG = "visao-geral"  # stable URL — title is the friendly name
 
-# Dashboard CSS (UX): two concerns, both about visual hierarchy on the dark theme.
-# 1) Tab bar reads as a real navigation surface (dark-gray bar, bold light labels,
-#    clear active state) instead of a faint line of teal text lost mid-page.
-# 2) Each chart reads as an elevated card. The default holder is #141414 on a pure
-#    black page with no border/shadow, so charts blend together — separation comes
-#    from LIGHTENING the surface (#1b1f27) + a subtle border + shadow, not darkening.
+# Dashboard CSS. Three things Superset has no setting for:
+# 1) the tab bar as a navigation surface that stays visible while scrolling;
+# 2) the DARK BAND behind the headline numbers of the first tab — the only row
+#    whose background is "white" in the layout, which is the hook used here;
+# 3) the question/answer blocks: table charts laid out as running text, written
+#    straight on the page (see text_block()).
 DASHBOARD_CSS = """
-/* === Barra de abas (secoes) — destaque de navegacao === */
+/* fundo geral do dashboard */
+.dashboard .dashboard-content,
+.dashboard-grid,
+.grid-content { background-color: #F9F9F9; }
+.dashboard-component-tabs,
+.dashboard-component-tabs .ant-tabs-content-holder { background-color: #F9F9F9 !important; }
+
+/* === Barra de abas === */
 .dashboard-component-tabs .ant-tabs-nav {
-  background-color: #262b35;
-  border: 1px solid #363c49;
-  border-radius: 10px;
-  padding: 4px 10px;
+  background-color: #FFFFFF;
+  border: 1px solid #E7E7E7;
+  border-radius: 8px;
+  padding: 0 12px;
   margin: 6px 0 18px 0;
+  /* Sempre visível: a barra gruda logo abaixo do cabeçalho do dashboard (título
+     + filtros), que o Superset já mantém fixo com 121px de altura. O anel de
+     8px na cor do fundo cobre a fresta entre as duas barras, para os gráficos
+     não aparecerem por trás ao rolar. */
+  position: sticky !important;
+  top: 127px; /* 121px do cabeçalho + 6px de respiro (coberto pelo anel) */
+  z-index: 20;
+  box-shadow: 0 0 0 8px #F9F9F9, 0 12px 16px -10px rgba(25,25,25,.16);
 }
 .dashboard-component-tabs .ant-tabs-nav::before { border-bottom: none !important; }
 .dashboard-component-tabs .ant-tabs-tab {
-  padding: 8px 16px !important;
-  margin: 0 2px !important;
-  border-radius: 8px;
-  transition: background-color .15s ease;
+  padding: 12px 6px !important;
+  margin: 0 10px !important;
 }
 .dashboard-component-tabs .ant-tabs-tab .ant-tabs-tab-btn {
-  color: #c2c9d6 !important;
-  font-weight: 600 !important;
+  color: #666666 !important;
+  font-weight: 500 !important;
   font-size: 15px !important;
-  letter-spacing: .2px;
 }
-.dashboard-component-tabs .ant-tabs-tab:hover { background-color: rgba(255,255,255,0.06); }
-.dashboard-component-tabs .ant-tabs-tab:hover .ant-tabs-tab-btn { color: #ffffff !important; }
-.dashboard-component-tabs .ant-tabs-tab.ant-tabs-tab-active { background-color: rgba(45,185,204,0.16); }
-.dashboard-component-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color: #ffffff !important; }
-.dashboard-component-tabs .ant-tabs-ink-bar { background-color: #2DB9CC !important; height: 3px !important; }
+.dashboard-component-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { color: #191919 !important; }
+.dashboard-component-tabs .ant-tabs-ink-bar { background-color: #257DE0 !important; height: 2px !important; }
 
-/* === Separacao dos charts: cada chart como card elevado === */
+/* === Cada gráfico como um cartão === */
 .dashboard-component-chart-holder {
-  background-color: #1b1f27 !important;
-  border: 1px solid rgba(255,255,255,0.07) !important;
-  border-radius: 10px !important;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.45) !important;
+  background-color: #FFFFFF !important;
+  border: 1px solid #E7E7E7 !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+.header-title, .editable-title { color: #191919 !important; }
+
+/* === Faixa escura dos números do topo (a única linha "branca" do layout) ===
+   Os seis números ficam direto sobre a faixa, sem cartão próprio. A linha não
+   ganha padding: a largura dos filhos é fixada pelo grid e a faixa estouraria. */
+.grid-row.background--white {
+  background-color: #191919 !important;
+  border-radius: 12px;
+}
+.grid-row.background--white .dashboard-component-chart-holder {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+/* Logado, o título é um LINK para o Explore (<a>), com cor própria: sem a regra
+   do link o título ficava escuro sobre a faixa escura — só o visitante anônimo,
+   que recebe um texto simples, conseguia ler. */
+.grid-row.background--white .header-title,
+.grid-row.background--white .editable-title,
+.grid-row.background--white .editable-title a,
+.grid-row.background--white .editable-title a:hover { color: #EFEFEF !important; }
+/* uma linha só: um título que quebra empurra o número para fora da linha dos
+   vizinhos */
+.grid-row.background--white .header-title {
+  font-size: 14px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grid-row.background--white .header-line { color: #FFFFFF !important; }
+.grid-row.background--white .subheader-line,
+.grid-row.background--white .subtitle-line,
+.grid-row.background--white .kicker { color: #C9C9C9 !important; }
+.grid-row.background--white .kicker { font-size: 12px !important; }
+.grid-row.background--white .anticon { color: #C9C9C9 !important; }
+
+/* === Pergunta e resposta: uma tabela (pergunta, resposta) lida como texto ===
+   O texto vem de um dataset (vw_resumo), então é um gráfico de TABELA; aqui ele
+   perde o cartão, o título, o cabeçalho e as bordas, e as duas células viram
+   título e parágrafo. O cabeçalho escondido é só o da tabela "fixa" (thead sem
+   tbody): a tabela de medição que o Superset desenha antes, invisível, precisa
+   continuar com o seu. Os gráficos são reconhecidos pelo NOME ("Resposta — …" e
+   "As seis perguntas"), que o Superset expõe em data-test-chart-name. */
+.dashboard-component-chart-holder:has(.chart-slice[data-test-chart-name^="Resposta — "]),
+.dashboard-component-chart-holder:has(.chart-slice[data-test-chart-name="As seis perguntas"]) {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+.chart-slice:is([data-test-chart-name^="Resposta — "], [data-test-chart-name="As seis perguntas"]) [data-test="slice-header"],
+.chart-slice:is([data-test-chart-name^="Resposta — "], [data-test-chart-name="As seis perguntas"]) div:has(> table > thead):not(:has(> table > tbody)) {
+  display: none !important;
+}
+.chart-slice:is([data-test-chart-name^="Resposta — "], [data-test-chart-name="As seis perguntas"]) .superset-chart-table div,
+.chart-slice:is([data-test-chart-name^="Resposta — "], [data-test-chart-name="As seis perguntas"]) :is(.dashboard-chart, .chart-container, .slice_container) {
+  width: auto !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+.chart-slice:is([data-test-chart-name^="Resposta — "], [data-test-chart-name="As seis perguntas"]) :is(table, tbody, tr, td) {
+  display: block !important;
+  width: auto !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  white-space: normal !important;
+  cursor: text !important;
+}
+/* abre a aba: a pergunta como título, a resposta em uma linha */
+.chart-slice[data-test-chart-name^="Resposta — "] td:first-child {
+  margin-bottom: 6px;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #191919;
+}
+.chart-slice[data-test-chart-name^="Resposta — "] td:last-child {
+  font-size: 17px;
+  line-height: 1.45;
+  color: #333333;
+}
+/* aba "Hoje": as seis perguntas em colunas */
+.chart-slice[data-test-chart-name="As seis perguntas"] tbody {
+  display: grid !important;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px 32px;
+  padding-top: 8px !important;
+}
+@media (max-width: 900px) {
+  .chart-slice[data-test-chart-name="As seis perguntas"] tbody { grid-template-columns: 1fr; }
+}
+.chart-slice[data-test-chart-name="As seis perguntas"] tr {
+  border-top: 1px solid #C2C2C2 !important;
+  padding-top: 16px !important;
+}
+.chart-slice[data-test-chart-name="As seis perguntas"] td:first-child {
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #191919;
+}
+.chart-slice[data-test-chart-name="As seis perguntas"] td:last-child {
+  font-size: 15px;
+  line-height: 1.5;
+  color: #333333;
 }
 """.strip()
 
-# live data-freshness banner: the max date per source, re-queried on every load
-# (a virtual dataset, so it never goes stale between deploys).
+
+def _br(expression: str, places: int, trim: bool = False) -> str:
+    # a number written the Brazilian way inside SQL text: 4.44 -> '4,44'.
+    # trim: drop trailing zeros — a rate set in quarter points reads "14" or
+    # "13,75", never "14,00".
+    text = f"round(({expression})::numeric, {places})::text"
+    if trim:
+        text = f"rtrim(rtrim({text}, '0'), '.')"
+    return f"replace({text}, '.', ',')"
+
+
+# "De onde vêm os dados": one row per source with the latest date it holds,
+# re-queried on every load (a virtual dataset, so it never goes stale).
 FRESHNESS_SQL = """
-SELECT 'Macro · Dólar · BACEN' AS "Fonte", MAX(obs_date) AS "Atualizado até",
-       '<a href="https://dadosabertos.bcb.gov.br/dataset/dolar-americano-usd-todos-os-boletins-diarios" target="_blank" rel="noopener">abrir ↗</a>' AS "Link"
+SELECT 1 AS ordem, 'BACEN · SGS' AS "Fonte",
+       'Selic, IPCA em 12 meses, meta de inflação, dívida e resultado primário' AS "O que traz",
+       'diária e mensal' AS "Frequência",
+       to_char(MAX(obs_date), 'DD/MM/YYYY') AS "Dado mais recente",
+       '<a href="https://dadosabertos.bcb.gov.br/dataset?q=sgs" target="_blank" rel="noopener">abrir ↗</a>' AS "Origem"
   FROM marts.fct_indicadores_macro
+ WHERE selic_meta IS NOT NULL
 UNION ALL
-SELECT 'PIX · BACEN', MAX(mes),
+SELECT 2, 'BACEN · PTAX', 'Cotação oficial do dólar e do euro', 'diária',
+       to_char(MAX(obs_date), 'DD/MM/YYYY'),
+       '<a href="https://dadosabertos.bcb.gov.br/dataset/dolar-americano-usd-todos-os-boletins-diarios" target="_blank" rel="noopener">abrir ↗</a>'
+  FROM marts.fct_indicadores_macro
+ WHERE usd_brl IS NOT NULL
+UNION ALL
+SELECT 3, 'BACEN · Focus', 'Expectativas do mercado para a inflação', 'mensal',
+       to_char(MAX(mes), 'MM/YYYY'),
+       '<a href="https://dadosabertos.bcb.gov.br/dataset/expectativas-mercado" target="_blank" rel="noopener">abrir ↗</a>'
+  FROM marts.fct_focus_ipca_mensal
+UNION ALL
+SELECT 4, 'BACEN · PIX', 'Valor e quantidade de transações por estado e tipo de pagador', 'mensal',
+       to_char(MAX(mes), 'MM/YYYY'),
        '<a href="https://dadosabertos.bcb.gov.br/dataset/pix" target="_blank" rel="noopener">abrir ↗</a>'
   FROM marts.fct_pix_uf_mensal
+ WHERE mes < date_trunc('month', CURRENT_DATE)
 UNION ALL
-SELECT 'Fundos · CVM', MAX(mes),
-       '<a href="https://dados.cvm.gov.br/dados/FI/DOC/INF_DIARIO/DADOS/" target="_blank" rel="noopener">abrir ↗</a>'
-  FROM marts.fct_fundos_pl_consolidado_mensal
-UNION ALL
-SELECT 'Inflação por grupo · IBGE', MAX(mes),
+SELECT 5, 'IBGE', 'IPCA por grupo de gasto, desemprego e população', 'mensal',
+       to_char(MAX(mes), 'MM/YYYY'),
        '<a href="https://sidra.ibge.gov.br/tabela/7060" target="_blank" rel="noopener">abrir ↗</a>'
   FROM marts.fct_ipca_aberturas
+UNION ALL
+SELECT 6, 'CVM', 'Informe diário, cadastro e carteiras dos fundos de investimento', 'diária e mensal',
+       to_char(MAX(mes), 'MM/YYYY'),
+       '<a href="https://dados.cvm.gov.br/dados/FI/DOC/INF_DIARIO/DADOS/" target="_blank" rel="noopener">abrir ↗</a>'
+  FROM marts.fct_fundos_pl_consolidado_mensal
 """.strip()
 
-# consistent series colors across every chart (UX: same concept, same color)
-LABEL_COLORS = {
-    "Selic meta (% a.a.)": "#2965CC",
-    "IPCA 12m (%)": "#D13913",
-    "Juro real (% a.a.)": "#29A634",
-    "USD/BRL": "#137CBD",
-    "EUR/BRL": "#7157D9",
-    "Média móvel 30d": "#FF9F1C",
-    "Volatilidade 30d (% a.a.)": "#DB2C6F",
-    "Volume pago (R$)": "#137CBD",
-    "Realizado (R$)": "#137CBD",
-    "Projeção linear (R$)": "#FF9F1C",
-    "Patrimônio líquido (R$)": "#29A634",
-    "PL consolidado (líq. de cotas)": "#29A634",
-    "PL bruto (soma CVM)": "#A2B1BF",
-    "Ticket médio (R$)": "#7157D9",
-    "Captação líquida (R$)": "#0F9960",
-    "Selic média (% a.a.)": "#2965CC",
-    "Selic efetiva (% a.a.)": "#15B0C9",
-    "Meta de inflação (%)": "#666666",
-    "Teto da meta (%)": "#BBBBBB",
-    "Piso da meta (%)": "#BBBBBB",
-    "IGP-M 12m (%)": "#A66321",
-    "Dólar var. 12m (%)": "#137CBD",
-    "IBC-Br var. 12m (%)": "#8F398F",
-    "Exp. ano corrente (%)": "#FF9F1C",
-    "Exp. ano seguinte (%)": "#7157D9",
-    "Juro real ex-ante (% a.a.)": "#29A634",
-    "Juro real ex-post (% a.a.)": "#137CBD",
-    "Juro neutro estimado (% a.a.)": "#BBBBBB",
-    "Distância da meta (pontos percentuais)": "#D13913",
-    "Núcleo 12m (%)": "#15B0C9",
-    "Difusão (% itens em alta)": "#7157D9",
-    "Dívida bruta (% PIB)": "#29A634",
-    "Resultado primário (% PIB)": "#D13913",
-    "Selic praticada (% a.a.)": "#2965CC",
-    "Selic Regra de Taylor (% a.a.)": "#FF9F1C",
-    "Juro real ex-ante (r, %)": "#29A634",
-    "Crescimento real 12m (g, %)": "#137CBD",
-    "Desemprego (%)": "#7157D9",
-    "Acima do CDI (%)": "#0F9960",
-    "CDI 12m (%)": "#2965CC",
-    # series produced by GROUP BY columns carry the data value as label
-    "Índice geral": "#D13913",
-    "Renda Fixa": "#2965CC",
-    "Ações": "#D13913",
-    "Multimercado": "#29A634",
-    "Cambial": "#FF9F1C",
-    "FMP-FGTS": "#7157D9",
-    "Outros": "#BBBBBB",
-    "Sem cadastro": "#999999",
-    "Pago por PF (R$)": "#137CBD",
-    "Pago por PJ (R$)": "#FF9F1C",
-    "CPF (pessoa física)": "#137CBD",
-    "CNPJ (pessoa jurídica)": "#FF9F1C",
-    "Cotistas (posições)": "#29A634",
-    "Nº de fundos/classes": "#A2B1BF",
+# PIX per inhabitant, PEOPLE ONLY, for the last closed month: the ten states
+# where people pay the most by PIX. The mart's per-capita divides the whole
+# volume by the population, and ~2/3 of that volume is paid by COMPANIES: São
+# Paulo read "R$ 26.534 por habitante" in one month — arithmetically right, but
+# nobody's PIX. Paid-by-CPF volume per inhabitant is the figure that answers
+# "how much do people here use PIX".
+# The top 10 is cut HERE, not by the chart's row limit: a table that hits its
+# row limit shows a warning sign next to the title.
+# No date and no tipo_pessoa column on purpose: no filter can blank the table.
+PIX_PER_CAPITA_TOP_SQL = """
+SELECT replace(replace(replace(initcap(u.estado), ' De ', ' de '), ' Do ', ' do '), ' Da ', ' da ') AS estado,
+       initcap(u.regiao) AS regiao_nome,
+       u.populacao,
+       u.vl_pago_pf / NULLIF(u.populacao, 0) AS pix_pf_per_capita
+FROM marts.fct_pix_uf_mensal u
+WHERE u.estado_ibge > 0
+  -- the ranking mart already resolves "last closed month"; reuse its choice
+  AND u.mes = (SELECT max(mes) FROM marts.fct_pix_per_capita_rank)
+ORDER BY pix_pf_per_capita DESC
+LIMIT 10
+""".strip()
+
+# Who pays and where, in the LAST CLOSED MONTH: each group's SHARE of the value
+# paid, for the two ranking charts. No date column on purpose: the "Período"
+# filter cannot empty a snapshot.
+_PIX_LAST_CLOSED_MONTH = (
+    "(SELECT max(mes) FROM marts.fct_pix_pessoa_mensal"
+    " WHERE mes < date_trunc('month', CURRENT_DATE))"
+)
+
+PIX_PAYER_LATEST_SQL = f"""
+SELECT CASE WHEN tipo_pessoa = 'CNPJ (pessoa jurídica)' THEN 'Empresas (CNPJ)'
+            ELSE 'Pessoas (CPF)' END AS pagador,
+       SUM(vl_pago) / SUM(SUM(vl_pago)) OVER () AS fatia
+FROM marts.fct_pix_pessoa_mensal
+WHERE mes = {_PIX_LAST_CLOSED_MONTH}
+GROUP BY 1
+""".strip()
+
+PIX_REGION_LATEST_SQL = f"""
+SELECT initcap(regiao) AS regiao_nome,
+       SUM(vl_pago) / SUM(SUM(vl_pago)) OVER () AS fatia
+FROM marts.fct_pix_pessoa_mensal
+WHERE mes = {_PIX_LAST_CLOSED_MONTH}
+  -- the five regions only: BACEN's unattributed "não informado" is not one
+  AND estado_ibge > 0
+GROUP BY 1
+""".strip()
+
+# The exchange rate per MONTH (average quote) and its change against the same
+# month a year earlier. The daily mart cannot give the 12-month change inline
+# (it needs a lag over monthly rows), and "how much dearer is the dólar than a
+# year ago" is the question a reader actually asks of an FX chart.
+FX_MONTHLY_SQL = """
+SELECT mes, usd_medio, eur_medio,
+       usd_medio / NULLIF(lag(usd_medio, 12) OVER (ORDER BY mes), 0) - 1 AS usd_var_12m,
+       eur_medio / NULLIF(lag(eur_medio, 12) OVER (ORDER BY mes), 0) - 1 AS eur_var_12m
+FROM (
+    SELECT date_trunc('month', obs_date)::date AS mes,
+           AVG(usd_brl) AS usd_medio,
+           AVG(eur_brl) AS eur_medio
+    FROM marts.fct_indicadores_macro
+    WHERE usd_brl IS NOT NULL
+    GROUP BY 1
+) mensal
+""".strip()
+
+# "Latest month" snapshots for the ranking charts. No date column on purpose: a
+# snapshot must not react to the dashboard's "Período" filter.
+IPCA_GROUPS_LATEST_SQL = """
+SELECT grupo, var_12m
+FROM marts.fct_ipca_aberturas
+WHERE mes = (SELECT max(mes) FROM marts.fct_ipca_aberturas)
+""".strip()
+
+FUNDS_CDI_BY_CLASS_LATEST_SQL = """
+SELECT classe, n_fundos, pct_acima_cdi
+FROM marts.fct_fundos_cdi_classe_mensal
+WHERE mes = (SELECT max(mes) FROM marts.fct_fundos_cdi_classe_mensal)
+  -- FMP-FGTS: ~90 privatization funds that only take FGTS money in specific
+  -- share offers. Nobody chooses between them and a fixed-income fund, and
+  -- their "99% beat the CDI" bar dwarfed the classes people do invest in.
+  AND classe <> 'FMP-FGTS'
+""".strip()
+
+# The one-line ANSWER under each tab's question, written by RULE from the latest
+# data: a fixed sentence with the numbers filled in, and a CASE choosing the
+# verdict ("Está", "Não"). No sentence here interprets the data beyond what its
+# rule checks — that is what keeps the text true when the numbers change.
+_PCT = "'%'"  # the percent sign, as a SQL string to concatenate
+_MONTH_NAME = (
+    "(ARRAY['janeiro','fevereiro','março','abril','maio','junho','julho','agosto',"
+    "'setembro','outubro','novembro','dezembro'])[extract(month FROM mes)::int]"
+)
+
+SUMMARY_SQL = f"""
+WITH macro AS (
+    SELECT
+        (SELECT selic_meta FROM marts.fct_indicadores_macro
+          WHERE selic_meta IS NOT NULL ORDER BY obs_date DESC LIMIT 1) AS selic,
+        (SELECT juro_real_12m FROM marts.fct_indicadores_macro
+          WHERE juro_real_12m IS NOT NULL ORDER BY obs_date DESC LIMIT 1) AS juro_real,
+        (SELECT juro_neutro FROM marts.fct_focus_ipca_mensal
+          WHERE juro_neutro IS NOT NULL ORDER BY mes DESC LIMIT 1) AS juro_neutro,
+        (SELECT usd_brl FROM marts.fct_indicadores_macro
+          WHERE usd_brl IS NOT NULL ORDER BY obs_date DESC LIMIT 1) AS usd
+),
+precos AS (
+    -- the IPCA from the same mart as the headline number (it can be a month
+    -- ahead of the drivers mart); the target band from the drivers mart
+    SELECT (SELECT ipca_12m FROM marts.fct_indicadores_macro
+             WHERE ipca_12m IS NOT NULL ORDER BY obs_date DESC LIMIT 1) AS ipca,
+           meta_inflacao AS meta, meta_teto AS teto, meta_piso AS piso
+    FROM marts.fct_inflacao_drivers_mensal
+    WHERE meta_teto IS NOT NULL
+    ORDER BY mes DESC LIMIT 1
+),
+cambio AS (
+    SELECT usd_var_12m AS var_12m
+    FROM ({FX_MONTHLY_SQL}) mensal_12m
+    WHERE usd_var_12m IS NOT NULL
+    ORDER BY mes DESC LIMIT 1
+),
+fiscal AS (
+    SELECT
+        (SELECT divida_bruta_pib FROM marts.fct_fiscal_mensal
+          WHERE divida_bruta_pib IS NOT NULL ORDER BY mes DESC LIMIT 1) AS divida,
+        (SELECT resultado_primario_pib FROM marts.fct_fiscal_mensal
+          WHERE resultado_primario_pib IS NOT NULL ORDER BY mes DESC LIMIT 1) AS primario
+),
+pix AS (
+    SELECT {_MONTH_NAME} AS mes_nome,
+           SUM(vl_pago) AS total,
+           SUM(vl_pago) FILTER (WHERE tipo_pessoa = 'CNPJ (pessoa jurídica)')
+               / NULLIF(SUM(vl_pago), 0) AS fatia_empresas
+    FROM marts.fct_pix_pessoa_mensal
+    WHERE mes = {_PIX_LAST_CLOSED_MONTH}
+    GROUP BY mes
+),
+fundos AS (
+    SELECT
+        (SELECT pl_consolidado FROM marts.fct_fundos_pl_consolidado_mensal
+          WHERE pl_consolidado IS NOT NULL ORDER BY mes DESC LIMIT 1) AS pl,
+        (SELECT pct_acima_cdi FROM marts.fct_fundos_vs_cdi
+          WHERE pct_acima_cdi IS NOT NULL ORDER BY mes DESC LIMIT 1) AS acima_cdi
+)
+SELECT 1 AS ordem, 'precos' AS tema, 'A inflação está dentro da meta?' AS pergunta,
+       CASE
+           WHEN ipca > teto THEN 'Não: ' || {_br("ipca", 2)} || {_PCT}
+               || ' em 12 meses, acima do teto de ' || {_br("teto", 1)} || {_PCT} || '.'
+           WHEN ipca < piso THEN 'Não: ' || {_br("ipca", 2)} || {_PCT}
+               || ' em 12 meses, abaixo do piso de ' || {_br("piso", 1)} || {_PCT} || '.'
+           WHEN ipca >= teto - 0.25 THEN 'Está, por pouco: ' || {_br("ipca", 2)} || {_PCT}
+               || ' em 12 meses, para um teto de ' || {_br("teto", 1)} || {_PCT} || '.'
+           ELSE 'Está: ' || {_br("ipca", 2)} || {_PCT} || ' em 12 meses, para uma meta de '
+               || {_br("meta", 1)} || {_PCT} || ' e um teto de ' || {_br("teto", 1)} || {_PCT} || '.'
+       END AS resposta
+FROM precos
+UNION ALL
+SELECT 2, 'juros', 'Quanto custa o dinheiro?',
+       -- dear or cheap AGAINST the neutral rate (the level that neither speeds
+       -- up nor slows down the economy), with a one-point margin on each side
+       CASE
+           WHEN juro_real > juro_neutro + 1 THEN 'Caro: '
+           WHEN juro_real < juro_neutro - 1 THEN 'Barato: '
+           ELSE 'Perto do neutro: '
+       END
+       || 'Selic de ' || {_br("selic", 2, trim=True)} || {_PCT} || ' ao ano e juro real de '
+       || {_br("juro_real", 1)} || {_PCT} || '.'
+FROM macro
+UNION ALL
+SELECT 3, 'cambio', 'Quanto vale o real?',
+       'Um dólar custa R$ ' || {_br("usd", 2)} || '; a média do mês está '
+       || {_br("abs(var_12m) * 100", 1)} || {_PCT}
+       || CASE WHEN var_12m < 0 THEN ' abaixo' ELSE ' acima' END || ' da de um ano antes.'
+FROM macro, cambio
+UNION ALL
+SELECT 4, 'contas', 'As contas do governo fecham?',
+       CASE
+           WHEN primario < 0 THEN 'Não: déficit de ' || {_br("abs(primario)", 2)} || {_PCT}
+               || ' do PIB em 12 meses e dívida de ' || {_br("divida", 1)} || {_PCT} || ' do PIB.'
+           ELSE 'Sim: superávit de ' || {_br("primario", 2)} || {_PCT}
+               || ' do PIB em 12 meses; a dívida é de ' || {_br("divida", 1)} || {_PCT} || ' do PIB.'
+       END
+FROM fiscal
+UNION ALL
+SELECT 5, 'pagamentos', 'Como o brasileiro paga?',
+       'R$ ' || {_br("total / 1000000000000.0", 2)} || ' trilhões por PIX em ' || mes_nome || ', '
+       || {_br("fatia_empresas * 100", 0)} || {_PCT} || ' pagos por empresas.'
+FROM pix
+UNION ALL
+SELECT 6, 'investimentos', 'Onde o brasileiro investe?',
+       'R$ ' || {_br("pl / 1000000000000.0", 2)} || ' trilhões em fundos; '
+       || CASE WHEN acima_cdi < 50 THEN 'só ' ELSE '' END
+       || {_br("acima_cdi", 0)} || {_PCT} || ' deles superam o CDI.'
+FROM fundos
+""".strip()
+
+# virtual datasets of earlier layouts: deleted from Superset once no chart reads
+# them, so every environment ends up with the same set
+RETIRED_VIRTUAL_DATASETS = [
+    "vw_pix_growth",
+    "vw_pix_uf_ultimo_mes",
+    "vw_fundos_industria",
+]
+
+# name -> SQL of every virtual dataset the bootstrap provisions
+VIRTUAL_DATASETS = {
+    "vw_freshness": FRESHNESS_SQL,
+    "vw_resumo": SUMMARY_SQL,
+    "vw_pix_per_capita_top10": PIX_PER_CAPITA_TOP_SQL,
+    "vw_pix_pagador_ultimo": PIX_PAYER_LATEST_SQL,
+    "vw_pix_regiao_ultimo": PIX_REGION_LATEST_SQL,
+    "vw_cambio_mensal": FX_MONTHLY_SQL,
+    "vw_ipca_grupos_ultimo": IPCA_GROUPS_LATEST_SQL,
+    "vw_fundos_cdi_classe_ultimo": FUNDS_CDI_BY_CLASS_LATEST_SQL,
 }
+
+# Series colours, pinned by label (same concept -> same colour on every chart).
+# Few on purpose: blue is "the thing being measured", orange a second series,
+# red the unfavourable side of a bar around zero, grey a reference line.
+# EVERY colour has contrast >= 3:1 (WCAG 1.4.11) against the light card
+# (#FFFFFF) AND the dark one (#151B24), so no line disappears in either theme
+# (test_every_series_color_contrasts_on_both_themes).
+AZUL = "#257DE0"
+LARANJA = "#D9601A"
+VERMELHO = "#EC4647"
+CINZA = "#6E7788"
+CINZA_CLARO = "#8C93A0"
+
+LABEL_COLORS = {
+    # Preços
+    "IPCA": AZUL,
+    "Meta": CINZA,
+    "Teto": CINZA_CLARO,
+    "Piso": CINZA_CLARO,
+    "Grupos de gasto": AZUL,
+    "IPCA cheio": CINZA,
+    # Juros
+    "Selic": AZUL,
+    "IPCA em 12 meses": LARANJA,
+    "acima da meta": VERMELHO,
+    "abaixo da meta": AZUL,
+    # Câmbio
+    "Dólar": AZUL,
+    "Euro": LARANJA,
+    "mais caro": VERMELHO,
+    "mais barato": AZUL,
+    # Contas públicas
+    "Dívida bruta": AZUL,
+    "superávit": AZUL,
+    "déficit": VERMELHO,
+    # Pagamentos
+    "Volume pago": AZUL,
+    "Fatia do valor": AZUL,
+    # Investimentos
+    "sem dupla contagem": AZUL,
+    "bruto (soma da CVM)": CINZA,
+    "entrou": AZUL,
+    "saiu": VERMELHO,
+    "Acima do CDI (%)": AZUL,
+}
+
+
+# Time formats. Month/day NAMES come out in Portuguese because superset_config.py
+# sets D3_TIME_FORMAT (pt-BR locale); these are just the patterns.
+FMT_MONTH = "%b/%y"  # x-axis ticks: "jan/26" (never the English "December")
+FMT_MONTH_LONG = "%b/%Y"  # tooltips and KPI timestamps: "nov/2026"
+FMT_DAY = "%d/%m/%Y"  # daily tooltips and KPI timestamps: "08/12/2026"
+
+# d3 number formats. Separators follow D3_FORMAT in superset_config.py
+# ("," decimal, "." thousands) and "$" renders as the "R$ " prefix.
+# NEVER use SMART_NUMBER for money: its SI suffixes are English ("3.26T",
+# "7.28B", "26.7k") and are not localizable — scale the metric in SQL instead
+# (R$ trilhões / bilhões) and say the unit on the axis or in the title.
+TRI = 1e12
+BI = 1e9
+MI = 1e6
 
 
 def metric(column: str, agg: str = "AVG", label: str | None = None) -> dict:
@@ -170,6 +551,31 @@ def metric(column: str, agg: str = "AVG", label: str | None = None) -> dict:
         "aggregate": agg,
         "label": label or column,
     }
+
+
+def sql_metric(expression: str, label: str) -> dict:
+    return {"expressionType": "SQL", "sqlExpression": expression, "label": label}
+
+
+def scaled(column: str, divisor: float, label: str, agg: str = "SUM") -> dict:
+    # a money/count metric expressed in a readable unit (trilhões, bilhões…).
+    # The divisor is written as a DECIMAL literal ("1000000.0"): several columns
+    # are integers (populacao, cotistas) and Postgres integer division would
+    # silently truncate 46,2 milhões to "46,0".
+    return sql_metric(f"{agg}({column}) / {divisor:.1f}", label)
+
+
+def sql_filter(expression: str) -> dict:
+    return {"clause": "WHERE", "expressionType": "SQL", "sqlExpression": expression}
+
+
+def closed_months(x: str) -> dict:
+    # Drop the still-running calendar month. The sources publish the current
+    # month PARTIALLY (BACEN's PIX file on Dec 9 holds ~9 days of December), so a
+    # monthly SUM plots the last bar at a fraction of the others — a fake
+    # collapse at the right edge of every flow chart. Only closed months are
+    # comparable.
+    return sql_filter(f"{x} < date_trunc('month', CURRENT_DATE)")
 
 
 def time_filter(subject: str, comparator: str = "No filter") -> dict:
@@ -183,542 +589,544 @@ def time_filter(subject: str, comparator: str = "No filter") -> dict:
 
 
 def big_number(
-    col: str, sub: str, complete_months: bool = False, daily: bool = False
+    col: str,
+    sub: str,
+    complete_months: bool = False,
+    daily: bool = False,
+    x: str = "obs_date",
+    agg: str = "MAX",
+    metric_override: dict | None = None,
+    y_fmt: str = ",.2f",
+    compare_lag: int | None = None,
+    compare_suffix: str = "vs mês ant.",
+    extra_filters: list[dict] | None = None,
+    time_format: str | None = None,
 ) -> dict:
-    # Big Number WITH a monthly trendline (sparkline) + month-over-month delta.
-    # The displayed value is the latest monthly bucket; compare_lag=1 shows the
-    # change vs the previous month. font sizes are proportional to card height —
-    # pair with a tall enough row in LAYOUT.
-    # complete_months: drop the still-running current month so the MoM compares
-    # the last FULLY-published month vs the prior one. Monthly indicators (IPCA
-    # 12m, juro real, Selic) carry the last print forward into the running month,
-    # so a naive current-vs-previous read would always show zero.
+    # Big Number WITH a trendline (sparkline), the DATE the value refers to
+    # (show_timestamp — "nov/2026", so "no mês" is never ambiguous) and an
+    # optional delta vs an earlier bucket.
+    # complete_months: drop the still-running current month (see closed_months).
     # daily: bucket by DAY instead of month, so the headline is the value in
-    # effect TODAY (e.g. the Selic after a mid-month Copom cut, which a monthly
-    # MAX would miss). The delta then compares vs ~30 days earlier (≈ a month;
-    # the SGS rate series carries a value on every calendar day).
-    filters = [time_filter("obs_date")]
+    # effect on the latest day (e.g. the Selic after a mid-month Copom decision,
+    # which a monthly MAX would miss — and a monthly MAX of a price shows the
+    # month's PEAK, not the latest quote).
+    # compare_lag: buckets back for the delta; 0 = no delta. The delta is always
+    # a RELATIVE % change, which is meaningful for amounts and prices (PIX
+    # volume, dólar) but misleading for rates: Selic 13,75 → 14,25 would read
+    # "+3,6%" when the move is +0,5 p.p. Rate KPIs therefore pass compare_lag=0.
+    # x defaults to obs_date (macro marts); PIX marts key on `mes` (SUM-based).
+    filters = [time_filter(x)]
     if complete_months:
-        filters.append(
-            {
-                "clause": "WHERE",
-                "expressionType": "SQL",
-                "sqlExpression": "obs_date < date_trunc('month', CURRENT_DATE)",
-            }
-        )
+        filters.append(closed_months(x))
+    filters.extend(extra_filters or [])
     return {
         "viz_type": "big_number",
-        "metric": metric(col, "MAX", sub),
-        "x_axis": "obs_date",
+        "metric": metric_override or metric(col, agg, sub),
+        "x_axis": x,
         "time_grain_sqla": "P1D" if daily else "P1M",
         "adhoc_filters": filters,
-        "compare_lag": 30 if daily else 1,
-        "compare_suffix": "vs mês ant.",
+        "compare_lag": compare_lag if compare_lag is not None else (30 if daily else 1),
+        "compare_suffix": compare_suffix,
         "show_trend_line": True,
+        # the sparkline's colour: a lighter blue, drawn over the dark band
+        "color_picker": {"r": 51, "g": 140, "b": 237, "a": 1},
         "start_y_axis_at_zero": False,
         "header_font_size": 0.4,
         "subheader_font_size": 0.125,
         "subheader": sub,
-        "y_axis_format": ",.2f",
-        "time_format": "smart_date",
+        "y_axis_format": y_fmt,
+        "show_timestamp": True,
+        "time_format": time_format or (FMT_DAY if daily else FMT_MONTH_LONG),
     }
 
 
-def line(x: str, metrics: list, grain: str = "P1D") -> dict:
-    return {
+def axis_fmt(grain: str = "P1M", y_title: str | None = None) -> dict:
+    # shared x/y axis presentation for every time-series chart: pt-BR tick and
+    # tooltip dates, and (optionally) the unit written on the y axis.
+    daily = grain == "P1D"
+    out = {
+        "x_axis_time_format": FMT_MONTH,
+        "tooltipTimeFormat": FMT_DAY if daily else FMT_MONTH_LONG,
+    }
+    # Keep y titles SHORT (<= ~11 chars: "R$ trilhões", "% ao ano", "p.p."): the
+    # title is centred over the axis line, so a longer one is clipped by the
+    # card's left edge on half-width charts.
+    if y_title:
+        out.update(
+            {
+                "y_axis_title": y_title,
+                "y_axis_title_position": "Top",
+                "y_axis_title_margin": 30,
+            }
+        )
+    return out
+
+
+def line(
+    x: str,
+    metrics: list,
+    grain: str = "P1D",
+    y_fmt: str = ",.2~f",
+    y_title: str | None = None,
+    extra_filters: list[dict] | None = None,
+    zoom_y: bool = False,
+    time_range: str = "No filter",
+) -> dict:
+    # zoom_y: let the y axis start near the data instead of at zero. Right for
+    # PRICES that move a few % around a high level (the dólar between R$ 4,80
+    # and R$ 6,20 is a flat line on a 0–8 axis); wrong for amounts and rates,
+    # where the distance to zero is the message — those keep the default.
+    # time_range: the chart's own default window ("Last year"); the dashboard's
+    # "Período" filter still overrides it when the reader picks a range.
+    out = {
         "viz_type": "echarts_timeseries_line",
         "x_axis": x,
         "time_grain_sqla": grain,
         "metrics": metrics,
-        "adhoc_filters": [time_filter(x)],
+        "adhoc_filters": [time_filter(x, time_range), *(extra_filters or [])],
         "row_limit": 50000,
-        "y_axis_format": "SMART_NUMBER",
+        "y_axis_format": y_fmt,
         "rich_tooltip": True,
-        "show_legend": True,
+        # one line is named by the chart's title; a legend is for telling apart
+        "show_legend": len(metrics) > 1,
         "legendOrientation": "top",
+        **axis_fmt(grain, y_title),
+    }
+    if zoom_y:
+        out.update({"truncateYAxis": True, "y_axis_bounds": [None, None]})
+    return out
+
+
+def bars(
+    x: str,
+    metrics: list,
+    y_fmt: str = ",.2~f",
+    y_title: str | None = None,
+    extra_filters: list[dict] | None = None,
+) -> dict:
+    # monthly bar chart. Flows (sums) should pass closed_months(x) in
+    # extra_filters so the partial current month is dropped.
+    return {
+        "viz_type": "echarts_timeseries_bar",
+        "x_axis": x,
+        "time_grain_sqla": "P1M",
+        "metrics": metrics,
+        "adhoc_filters": [time_filter(x), *(extra_filters or [])],
+        "row_limit": 10000,
+        "y_axis_format": y_fmt,
+        "rich_tooltip": True,
+        "show_legend": False,
+        "legendOrientation": "top",
+        **axis_fmt("P1M", y_title),
     }
 
 
+def signed_bars(
+    x: str,
+    expression: str,
+    positive: str,
+    negative: str,
+    y_fmt: str = ",.2~f",
+    y_title: str | None = None,
+    extra_filters: list[dict] | None = None,
+) -> dict:
+    # monthly bars around zero in TWO colours: one series holds the months at or
+    # above zero, the other the months below, stacked so both use the same slot.
+    # Superset colours by series, not by value — a single series would paint a
+    # surplus and a deficit the same blue and leave the reading to the axis.
+    # expression: the aggregate to plot, e.g. "MAX(resultado_primario_pib)".
+    out = bars(
+        x,
+        [
+            sql_metric(f"CASE WHEN {expression} >= 0 THEN {expression} END", positive),
+            sql_metric(f"CASE WHEN {expression} < 0 THEN {expression} END", negative),
+        ],
+        y_fmt=y_fmt,
+        y_title=y_title,
+        extra_filters=extra_filters,
+    )
+    out.update({"stack": True, "show_legend": True})
+    return out
+
+
+def ranking(
+    category: str,
+    column: str,
+    label: str,
+    fmt: str = ",.1f",
+    bounds: list | None = None,
+    reference: tuple[str, str] | None = None,
+) -> dict:
+    # horizontal bars, one per CATEGORY, largest on top, value written on each
+    # bar. For "which one is bigger right now" questions, where a line per
+    # category over time (6–13 overlapping lines) answered nothing at a glance.
+    # bounds: fix the value axis (a share of funds runs 0–100, not 0–120).
+    # reference: (category value, series label) — that one bar becomes a second
+    # series, in the reference grey (the IPCA cheio among the spending groups).
+    if reference:
+        value, reference_label = reference
+        metrics = [
+            sql_metric(
+                f"MAX(CASE WHEN {category} <> '{value}' THEN {column} END)", label
+            ),
+            sql_metric(
+                f"MAX(CASE WHEN {category} = '{value}' THEN {column} END)",
+                reference_label,
+            ),
+        ]
+    else:
+        metrics = [metric(column, "MAX", label)]
+    out = {
+        "viz_type": "echarts_timeseries_bar",
+        "x_axis": category,
+        "metrics": metrics,
+        "orientation": "horizontal",
+        "x_axis_sort": label,
+        "x_axis_sort_asc": True,  # horizontal bars draw bottom-up: largest on top
+        "adhoc_filters": [],
+        "row_limit": 50,
+        "y_axis_format": fmt,
+        "show_value": True,
+        "show_legend": bool(reference),
+        "legendOrientation": "top",
+        "rich_tooltip": True,
+    }
+    if reference:
+        out["stack"] = True
+    if bounds:
+        out["y_axis_bounds"] = bounds
+    return out
+
+
+def text_block(tema: str | None = None) -> dict:
+    # Text computed from data: the questions and their one-line answers, read
+    # from vw_resumo. It is a TABLE chart (pergunta, resposta) that DASHBOARD
+    # CSS lays out as running text — see text_css(). A Handlebars chart would be
+    # the obvious tool, but it compiles its template with eval(), which the
+    # Content-Security-Policy of this deployment (no 'unsafe-eval') blocks, and
+    # the policy is not worth loosening for a paragraph.
+    # tema: keep only that tab's row; None = all six (the "Hoje" tab).
+    return {
+        "viz_type": "table",
+        "query_mode": "raw",
+        "all_columns": ["pergunta", "resposta"],
+        "order_by_cols": [json.dumps(["ordem", True])],
+        "adhoc_filters": [sql_filter(f"tema = '{tema}'")] if tema else [],
+        "row_limit": 20,
+        "page_length": 0,
+        "include_search": False,
+        "show_cell_bars": False,
+    }
+
+
+# tab title -> the `tema` of its row in vw_resumo
+TEMAS = {
+    "Preços": "precos",
+    "Juros": "juros",
+    "Câmbio": "cambio",
+    "Contas públicas": "contas",
+    "Pagamentos": "pagamentos",
+    "Investimentos": "investimentos",
+}
+
+# Every chart of the dashboard: (title, dataset, params). The title is what the
+# reader sees on the card, so it carries the UNIT ("R$ trilhões", "% do PIB") —
+# there is no caption under the charts. Charts are matched by title on every
+# run: a renamed chart is created anew and the old one is pruned as an orphan.
 CHARTS = [
+    # ===== Hoje: the six headline numbers (dark band). Rates carry NO relative
+    # delta — see big_number(): "+3,6%" on a rate reads as percentage points.
+    # Titles are short enough not to wrap in a 1/6-width card. =====
     (
-        "Selic meta (% a.a.)",
+        "Selic (% a.a.)",
         "fct_indicadores_macro",
-        big_number("selic_meta", "Selic meta % a.a.", daily=True),
+        big_number(
+            "selic_meta", "juro básico do Banco Central", daily=True, compare_lag=0
+        ),
     ),
     (
-        "IPCA 12 meses (%)",
+        "Inflação (% em 12m)",
         "fct_indicadores_macro",
-        big_number("ipca_12m_ff", "IPCA acum. 12m %", complete_months=True),
+        # the raw monthly print (not the forward-filled copy): the timestamp is
+        # then the REFERENCE month of the latest published IPCA, and a monthly
+        # MAX can no longer pick an older, higher print over the latest one.
+        big_number(
+            "ipca_12m",
+            "IPCA, último mês divulgado",
+            daily=True,
+            compare_lag=0,
+            extra_filters=[sql_filter("ipca_12m IS NOT NULL")],
+            time_format=FMT_MONTH_LONG,
+        ),
     ),
     (
-        "Juro real 12m (%)",
+        "Juro real (% a.a.)",
         "fct_indicadores_macro",
-        big_number("juro_real_12m", "Juro real % a.a.", complete_months=True),
+        big_number(
+            "juro_real_12m",
+            "a Selic, descontada a inflação",
+            daily=True,
+            compare_lag=0,
+            extra_filters=[sql_filter("juro_real_12m IS NOT NULL")],
+        ),
     ),
     (
         "Dólar (R$)",
         "fct_indicadores_macro",
-        big_number("usd_brl", "USD/BRL"),
-    ),
-    (
-        "Selic × IPCA × Juro real",
-        "fct_indicadores_macro",
-        line(
-            "obs_date",
-            [
-                metric("selic_meta", "AVG", "Selic meta (% a.a.)"),
-                metric("ipca_12m_ff", "AVG", "IPCA 12m (%)"),
-                metric("juro_real_12m", "AVG", "Juro real (% a.a.)"),
-            ],
+        # latest business-day quote (weekends carry no PTAX), compared with ~21
+        # trading days earlier. A monthly MAX showed the month's PEAK instead.
+        big_number(
+            "usd_brl",
+            "cotação oficial (PTAX)",
+            daily=True,
+            compare_lag=21,
+            compare_suffix="em 1 mês",
+            extra_filters=[sql_filter("usd_brl IS NOT NULL")],
         ),
     ),
     (
-        "Câmbio — dólar e euro (R$)",
-        "fct_indicadores_macro",
-        line(
-            "obs_date",
-            [
-                metric("usd_brl", "AVG", "USD/BRL"),
-                metric("eur_brl", "AVG", "EUR/BRL"),
-            ],
+        "Desemprego (%)",
+        "fct_inflacao_drivers_mensal",
+        big_number(
+            "desemprego",
+            "da força de trabalho",
+            x="mes",
+            y_fmt=",.1f",
+            compare_lag=0,
+            extra_filters=[sql_filter("desemprego IS NOT NULL")],
         ),
     ),
     (
-        "PIX — volume pago por mês (R$)",
-        "fct_pix_pessoa_mensal",
-        {
-            "viz_type": "echarts_timeseries_bar",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("vl_pago", "SUM", "Volume pago (R$)")],
-            "adhoc_filters": [time_filter("mes")],
-            "row_limit": 1000,
-            "y_axis_format": "SMART_NUMBER",
-            "show_legend": False,
-        },
-    ),
-    (
-        "Fundos — patrimônio líquido da indústria (consolidado)",
-        "fct_fundos_pl_consolidado_mensal",
-        line(
-            "mes",
-            [
-                metric("pl_consolidado", "MAX", "PL consolidado (líq. de cotas)"),
-                metric("pl_bruto", "MAX", "PL bruto (soma CVM)"),
-            ],
-            grain="P1M",
+        "Dívida (% do PIB)",
+        "fct_fiscal_mensal",
+        big_number(
+            "divida_bruta_pib",
+            "tudo o que o governo deve",
+            x="mes",
+            y_fmt=",.1f",
+            compare_lag=0,
+            extra_filters=[sql_filter("divida_bruta_pib IS NOT NULL")],
         ),
     ),
+    # ===== the questions: all six on "Hoje", then one per tab =====
     (
-        "Dólar — à vista × média móvel 30d",
-        "fct_indicadores_macro",
-        line(
-            "obs_date",
-            [
-                metric("usd_brl", "AVG", "USD/BRL"),
-                metric("usd_mm30", "AVG", "Média móvel 30d"),
-            ],
-        ),
+        "As seis perguntas",
+        "vw_resumo",
+        text_block(),
     ),
+    *[
+        (
+            f"Resposta — {tab}",
+            "vw_resumo",
+            text_block(tema),
+        )
+        for tab, tema in TEMAS.items()
+    ],
+    # ===== Preços =====
     (
-        "Dólar — volatilidade 30d anualizada",
-        "fct_indicadores_macro",
-        line(
-            "obs_date", [metric("usd_vol_30d_aa", "AVG", "Volatilidade 30d (% a.a.)")]
-        ),
-    ),
-    (
-        "PIX — realizado × projeção linear (6 meses)",
-        "fct_pix_projecao",
-        line(
-            "mes",
-            [
-                metric("vl_realizado", "SUM", "Realizado (R$)"),
-                metric("vl_projetado", "SUM", "Projeção linear (R$)"),
-            ],
-            grain="P1M",
-        ),
-    ),
-    (
-        "PIX — ticket médio nacional (R$)",
-        "fct_pix_pessoa_mensal",
-        line(
-            "mes",
-            [
-                {
-                    "expressionType": "SQL",
-                    "sqlExpression": "SUM(vl_pago) / NULLIF(SUM(qt_pago), 0)",
-                    "label": "Ticket médio (R$)",
-                }
-            ],
-            grain="P1M",
-        ),
-    ),
-    (
-        "PIX — volume por região",
-        "fct_pix_pessoa_mensal",
-        {
-            "viz_type": "echarts_timeseries_bar",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("vl_pago", "SUM", "Volume (R$)")],
-            "groupby": ["regiao"],
-            "stack": True,
-            "adhoc_filters": [time_filter("mes")],
-            "row_limit": 10000,
-            "y_axis_format": "SMART_NUMBER",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
-    ),
-    (
-        "Fundos — captação líquida × Selic",
-        "fct_fundos_selic_mensal",
-        {
-            # cross-source: CVM flows (bars, left axis) vs Selic (line, right)
-            "viz_type": "mixed_timeseries",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("captacao_liquida", "SUM", "Captação líquida (R$)")],
-            "seriesType": "bar",
-            "metrics_b": [metric("selic_media", "AVG", "Selic média (% a.a.)")],
-            "seriesTypeB": "line",
-            "yAxisIndex": 0,
-            "yAxisIndexB": 1,
-            "adhoc_filters": [time_filter("mes")],
-            "adhoc_filters_b": [time_filter("mes")],
-            "row_limit": 1000,
-            "row_limit_b": 1000,
-            "y_axis_format": "SMART_NUMBER",
-            "y_axis_format_secondary": ",.2f",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
-    ),
-    (
-        "IPCA 12m × meta de inflação",
+        "Inflação em 12 meses e a meta (%)",
         "fct_inflacao_drivers_mensal",
         line(
             "mes",
             [
-                metric("ipca_12m", "MAX", "IPCA 12m (%)"),
-                metric("meta_inflacao", "MAX", "Meta de inflação (%)"),
-                metric("meta_teto", "MAX", "Teto da meta (%)"),
-                metric("meta_piso", "MAX", "Piso da meta (%)"),
+                metric("ipca_12m", "MAX", "IPCA"),
+                metric("meta_inflacao", "MAX", "Meta"),
+                metric("meta_teto", "MAX", "Teto"),
+                metric("meta_piso", "MAX", "Piso"),
             ],
             grain="P1M",
         ),
     ),
     (
-        "O que move a inflação? (variação 12 meses)",
-        "fct_inflacao_drivers_mensal",
+        "O que mais encareceu em 12 meses (%)",
+        "vw_ipca_grupos_ultimo",
+        # one bar per spending group, latest month, sorted; the IPCA itself is
+        # the grey bar the others are read against
+        ranking(
+            "grupo",
+            "var_12m",
+            "Grupos de gasto",
+            reference=("Índice geral", "IPCA cheio"),
+        ),
+    ),
+    # ===== Juros =====
+    (
+        "Selic e inflação (% ao ano)",
+        "fct_indicadores_macro",
+        # the gap between the two lines IS the real interest rate
         line(
-            "mes",
+            "obs_date",
             [
-                metric("ipca_12m", "MAX", "IPCA 12m (%)"),
-                metric("igpm_12m", "MAX", "IGP-M 12m (%)"),
-                metric("usd_var_12m", "MAX", "Dólar var. 12m (%)"),
-                metric("ibcbr_var_12m", "MAX", "IBC-Br var. 12m (%)"),
+                metric("selic_meta", "AVG", "Selic"),
+                metric("ipca_12m_ff", "AVG", "IPCA em 12 meses"),
             ],
             grain="P1M",
         ),
     ),
     (
-        "IPCA — decomposição por grupo (12m)",
-        "fct_ipca_aberturas",
-        {
-            **line("mes", [metric("var_12m", "MAX", "Variação 12m (%)")], grain="P1M"),
-            "groupby": ["grupo"],
-            # headline + the 5 heavyweight groups; 10 lines would be noise
-            "adhoc_filters": [
-                time_filter("mes"),
-                {
-                    "clause": "WHERE",
-                    "expressionType": "SQL",
-                    "sqlExpression": "destaque",
-                },
-            ],
-        },
-    ),
-    (
-        "Focus — IPCA esperado × realizado × meta",
+        "Inflação esperada para o ano seguinte menos a meta (p.p.)",
         "fct_focus_ipca_mensal",
+        signed_bars("mes", "MAX(desancoragem)", "acima da meta", "abaixo da meta"),
+    ),
+    # ===== Câmbio =====
+    (
+        "Dólar e euro (R$, média do mês)",
+        "fct_indicadores_macro",
+        # MONTHLY average, y axis zoomed. Daily points made this unreadable:
+        # weekends carry no quote, so the line broke into dashes, and on a 0–8
+        # axis six years of moves looked like two flat lines.
         line(
-            "mes",
+            "obs_date",
             [
-                metric("exp_ano_corrente", "MAX", "Exp. ano corrente (%)"),
-                metric("exp_ano_seguinte", "MAX", "Exp. ano seguinte (%)"),
-                metric("ipca_12m", "MAX", "IPCA 12m (%)"),
-                metric("meta", "MAX", "Meta de inflação (%)"),
+                metric("usd_brl", "AVG", "Dólar"),
+                metric("eur_brl", "AVG", "Euro"),
             ],
             grain="P1M",
+            zoom_y=True,
         ),
     ),
     (
-        "Fundos — captação líquida por classe",
-        "fct_fundos_classe_mensal",
-        {
-            "viz_type": "echarts_timeseries_bar",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("captacao_liquida", "SUM", "Captação líquida (R$)")],
-            "groupby": ["classe"],
-            "stack": True,
-            "adhoc_filters": [time_filter("mes")],
-            "row_limit": 10000,
-            "y_axis_format": "SMART_NUMBER",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
+        "Dólar em 12 meses (%)",
+        "vw_cambio_mensal",
+        # bars around zero: above = the dólar is dearer than a year before
+        signed_bars(
+            "mes",
+            "AVG(usd_var_12m)",
+            "mais caro",
+            "mais barato",
+            y_fmt=".0%",
+            extra_filters=[sql_filter("usd_var_12m IS NOT NULL")],
+        ),
     ),
+    # ===== Contas públicas =====
     (
-        "Fundos — % que supera o CDI (12 meses)",
-        "fct_fundos_vs_cdi",
+        "Dívida bruta (% do PIB)",
+        "fct_fiscal_mensal",
+        # debt/GDP moves between ~70 and ~90: zoom the axis
         line(
             "mes",
-            [
-                metric("pct_acima_cdi", "MAX", "Acima do CDI (%)"),
-                metric("cdi_12m_pct", "MAX", "CDI 12m (%)"),
-            ],
+            [metric("divida_bruta_pib", "MAX", "Dívida bruta")],
             grain="P1M",
+            zoom_y=True,
         ),
     ),
     (
-        "PIX — per capita por UF (último mês)",
-        "fct_pix_per_capita_rank",
+        "Resultado primário em 12 meses (% do PIB)",
+        "fct_fiscal_mensal",
+        signed_bars("mes", "MAX(resultado_primario_pib)", "superávit", "déficit"),
+    ),
+    # ===== Pagamentos =====
+    (
+        "Volume de PIX por mês (R$ trilhões)",
+        "fct_pix_pessoa_mensal",
+        bars(
+            "mes",
+            [scaled("vl_pago", TRI, "Volume pago")],
+            extra_filters=[closed_months("mes")],
+        ),
+    ),
+    (
+        "PIX das pessoas por habitante — 10 maiores (R$)",
+        "vw_pix_per_capita_top10",
         {
             "viz_type": "table",
             "query_mode": "aggregate",
-            "groupby": ["Estado", "Região"],
+            # friendly headers come from the dataset's column labels
+            # (verbose_name — see COLUMN_LABELS)
+            "groupby": ["estado", "regiao_nome"],
             "metrics": [
-                # SUM over the CPF/CNPJ rows = total per capita (both divide by
-                # the same population); the filter narrows it to one type. Ticket
-                # must be recomputed (a ratio can't be summed); population is the
-                # same on both rows, so MAX is correct.
-                metric("vl_pago_per_capita", "SUM", "PIX pago per capita (R$)"),
-                {
-                    "expressionType": "SQL",
-                    "sqlExpression": "SUM(vl_pago) / NULLIF(SUM(qt_pago), 0)",
-                    "label": "Ticket médio (R$)",
-                },
-                metric("populacao", "MAX", "População (IBGE)"),
+                # one row per state in the dataset, so SUM/MAX just pass the
+                # value through. PEOPLE only: it is what "per capita" means to
+                # a reader (see PIX_PER_CAPITA_TOP_SQL).
+                metric("pix_pf_per_capita", "SUM", "R$ por habitante"),
+                scaled("populacao", MI, "População (mi)", "MAX"),
             ],
             "timeseries_limit_metric": metric(
-                "vl_pago_per_capita", "SUM", "PIX pago per capita (R$)"
+                "pix_pf_per_capita", "SUM", "R$ por habitante"
             ),
             "order_desc": True,
-            "row_limit": 30,
-            "page_length": 30,
+            "row_limit": 50,  # the dataset already holds the top 10 only
+            "page_length": 0,
+            "include_search": False,
+            "show_cell_bars": False,
             "adhoc_filters": [],
+            "column_config": {
+                "R$ por habitante": {"d3NumberFormat": ",.0f"},
+                "População (mi)": {"d3NumberFormat": ",.1f"},
+            },
         },
     ),
     (
-        "Juro real — ex-ante × ex-post",
-        "fct_focus_ipca_mensal",
+        "Quem paga (% do valor)",
+        "vw_pix_pagador_ultimo",
+        # a share is read off a labelled bar; a single bar split into 100% put
+        # each slice's figure on top of the NEXT slice (Superset writes stacked
+        # values at the end of the segment), so 60% looked like the other group's
+        ranking("pagador", "fatia", "Fatia do valor", fmt=".0%", bounds=[0, 1]),
+    ),
+    (
+        "Em que região (% do valor)",
+        "vw_pix_regiao_ultimo",
+        ranking("regiao_nome", "fatia", "Fatia do valor", fmt=".0%", bounds=[0, 1]),
+    ),
+    # ===== Investimentos =====
+    (
+        "Patrimônio dos fundos (R$ trilhões)",
+        "fct_fundos_pl_consolidado_mensal",
+        # "sem dupla contagem" nets out the money of funds that invest in other
+        # funds; the gross CVM sum counts it twice (~R$ 2 tri more)
         line(
             "mes",
             [
-                metric("juro_real_ex_ante", "MAX", "Juro real ex-ante (% a.a.)"),
-                metric("juro_real_ex_post", "MAX", "Juro real ex-post (% a.a.)"),
-                metric("juro_neutro", "MAX", "Juro neutro estimado (% a.a.)"),
+                scaled("pl_consolidado", TRI, "sem dupla contagem", "MAX"),
+                scaled("pl_bruto", TRI, "bruto (soma da CVM)", "MAX"),
             ],
             grain="P1M",
         ),
     ),
     (
-        "Expectativas — desancoragem (Focus ano seguinte − meta)",
-        "fct_focus_ipca_mensal",
-        {
-            "viz_type": "echarts_timeseries_bar",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [
-                metric("desancoragem", "MAX", "Distância da meta (pontos percentuais)")
-            ],
-            "adhoc_filters": [time_filter("mes")],
-            "row_limit": 1000,
-            "y_axis_format": ",.2f",
-            "show_legend": False,
-        },
+        "Captação líquida por mês (R$ bilhões)",
+        "fct_fundos_selic_mensal",
+        signed_bars(
+            "mes",
+            f"SUM(captacao_liquida) / {BI:.1f}",
+            "entrou",
+            "saiu",
+            y_fmt=",.0f",
+            extra_filters=[closed_months("mes")],
+        ),
     ),
     (
-        "IPCA cheio × núcleo × difusão",
-        "fct_inflacao_drivers_mensal",
-        {
-            # core vs headline (lines, left axis) and the diffusion index
-            # (% of items rising, right axis) — spread vs shock
-            "viz_type": "mixed_timeseries",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [
-                metric("ipca_12m", "MAX", "IPCA 12m (%)"),
-                metric("nucleo_12m", "MAX", "Núcleo 12m (%)"),
-            ],
-            "seriesType": "line",
-            "metrics_b": [metric("difusao", "MAX", "Difusão (% itens em alta)")],
-            "seriesTypeB": "line",
-            "yAxisIndex": 0,
-            "yAxisIndexB": 1,
-            "adhoc_filters": [time_filter("mes")],
-            "adhoc_filters_b": [time_filter("mes")],
-            "row_limit": 1000,
-            "row_limit_b": 1000,
-            "y_axis_format": ",.2f",
-            "y_axis_format_secondary": ",.0f",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
-    ),
-    (
-        "Fiscal — dívida bruta × resultado primário (% PIB)",
-        "fct_fiscal_mensal",
-        {
-            "viz_type": "mixed_timeseries",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("divida_bruta_pib", "MAX", "Dívida bruta (% PIB)")],
-            "seriesType": "line",
-            "metrics_b": [
-                metric("resultado_primario_pib", "MAX", "Resultado primário (% PIB)")
-            ],
-            "seriesTypeB": "bar",
-            "yAxisIndex": 0,
-            "yAxisIndexB": 1,
-            "adhoc_filters": [time_filter("mes")],
-            "adhoc_filters_b": [time_filter("mes")],
-            "row_limit": 1000,
-            "row_limit_b": 1000,
-            "y_axis_format": ",.1f",
-            "y_axis_format_secondary": ",.2f",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
-    ),
-    (
-        "PIX per capita — mapa do Brasil (último mês)",
-        "fct_pix_per_capita_rank",
-        {
-            # choropleth keyed on ISO 3166-2 ("BR-SP"), derived in the mart
-            "viz_type": "country_map",
-            "select_country": "brazil",
-            "entity": "uf_iso",
-            # SUM over the CPF/CNPJ rows = total per capita; filter narrows it
-            "metric": metric("vl_pago_per_capita", "SUM", "PIX pago per capita (R$)"),
-            "adhoc_filters": [],
-            "linear_color_scheme": "blue_white_yellow",
-            "number_format": ",.0f",
-        },
-    ),
-    (
-        "Regra de Taylor — Selic sugerida × praticada",
-        "fct_taylor_mensal",
+        "Fundos que superam o CDI em 12 meses (%)",
+        "fct_fundos_vs_cdi",
         line(
             "mes",
-            [
-                metric("selic", "MAX", "Selic praticada (% a.a.)"),
-                metric("selic_taylor", "MAX", "Selic Regra de Taylor (% a.a.)"),
-            ],
+            [metric("pct_acima_cdi", "MAX", "Acima do CDI (%)")],
             grain="P1M",
         ),
     ),
     (
-        "Dinâmica da dívida — r × g",
-        "fct_taylor_mensal",
-        line(
-            "mes",
-            [
-                metric("juro_real_ex_ante", "MAX", "Juro real ex-ante (r, %)"),
-                metric("crescimento_12m", "MAX", "Crescimento real 12m (g, %)"),
-            ],
-            grain="P1M",
+        "Quem supera o CDI, por tipo de fundo (%)",
+        "vw_fundos_cdi_classe_ultimo",
+        ranking(
+            "classe", "pct_acima_cdi", "Acima do CDI (%)", fmt=",.0f", bounds=[0, 100]
         ),
     ),
+    # ===== Fontes =====
     (
-        "Curva de Phillips — desemprego × inflação",
-        "fct_inflacao_drivers_mensal",
-        {
-            "viz_type": "mixed_timeseries",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("ipca_12m", "MAX", "IPCA 12m (%)")],
-            "seriesType": "line",
-            "metrics_b": [metric("desemprego", "MAX", "Desemprego (%)")],
-            "seriesTypeB": "line",
-            "yAxisIndex": 0,
-            "yAxisIndexB": 1,
-            "adhoc_filters": [time_filter("mes")],
-            "adhoc_filters_b": [time_filter("mes")],
-            "row_limit": 1000,
-            "row_limit_b": 1000,
-            "y_axis_format": ",.2f",
-            "y_axis_format_secondary": ",.1f",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
-    ),
-    (
-        "PIX — pessoas físicas × jurídicas (volume pago)",
-        "fct_pix_pessoa_mensal",
-        {
-            "viz_type": "echarts_timeseries_bar",
-            "x_axis": "mes",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("vl_pago", "SUM", "Volume pago (R$)")],
-            "groupby": ["tipo_pessoa"],
-            "stack": True,
-            "adhoc_filters": [time_filter("mes")],
-            "row_limit": 1000,
-            "y_axis_format": "SMART_NUMBER",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
-    ),
-    (
-        "Fundos — cotistas × nº de fundos (indústria)",
-        "fct_fundos_diario",
-        {
-            # participation of the industry: total investor positions (line, left)
-            # and the number of funds/classes (line, right) — both from the daily
-            # CVM report, aggregated to month-end
-            "viz_type": "mixed_timeseries",
-            "x_axis": "dt_comptc",
-            "time_grain_sqla": "P1M",
-            "metrics": [metric("cotistas", "MAX", "Cotistas (posições)")],
-            "seriesType": "line",
-            "metrics_b": [metric("n_fundos", "MAX", "Nº de fundos/classes")],
-            "seriesTypeB": "line",
-            "yAxisIndex": 0,
-            "yAxisIndexB": 1,
-            "adhoc_filters": [time_filter("dt_comptc")],
-            "adhoc_filters_b": [time_filter("dt_comptc")],
-            "row_limit": 5000,
-            "row_limit_b": 5000,
-            # full integer (e.g. 21,345,678) instead of SMART_NUMBER's "21M",
-            # which rounded away the month-to-month variation the user wants to see
-            "y_axis_format": ",d",
-            "y_axis_format_secondary": ",.0f",
-            "rich_tooltip": True,
-            "show_legend": True,
-            "legendOrientation": "top",
-        },
-    ),
-    (
-        "🔗 Origem dos dados",
+        "De onde vêm os dados",
         "vw_freshness",
         {
             "viz_type": "table",
             "query_mode": "raw",
-            "all_columns": ["Fonte", "Atualizado até", "Link"],
-            "column_config": {
-                "Atualizado até": {"d3TimeFormat": "%d/%m/%Y"},
-            },
+            "all_columns": [
+                "Fonte",
+                "O que traz",
+                "Frequência",
+                "Dado mais recente",
+                "Origem",
+            ],
+            "order_by_cols": [json.dumps(["ordem", True])],
             "allow_render_html": True,
             "adhoc_filters": [],
             "row_limit": 20,
@@ -727,163 +1135,150 @@ CHARTS = [
             "show_cell_bars": False,
         },
     ),
-    (
-        # robust companion to "% supera o CDI": the share broken down BY CLASS,
-        # so you see WHICH KINDS of funds outperform (immune to single-fund noise)
-        "Fundos — % que supera o CDI por classe (12 meses)",
-        "fct_fundos_cdi_classe_mensal",
-        {
-            **line(
-                "mes", [metric("pct_acima_cdi", "MAX", "Acima do CDI (%)")], grain="P1M"
-            ),
-            "groupby": ["classe"],
-            "y_axis_format": ",.0f",
-        },
-    ),
-    (
-        # every accessible fund beating the CDI, ranked by the margin (paginated)
-        "Fundos — quais superam o CDI (12 meses)",
-        "fct_fundos_top_cdi",
-        {
-            "viz_type": "table",
-            "query_mode": "raw",
-            "all_columns": [
-                "Fundo",
-                "CNPJ",
-                "Classe",
-                "Cotistas",
-                "Rendimento 12 meses (%)",
-                "CDI 12 meses (%)",
-                "Acima do CDI (p.p.)",
-            ],
-            "order_by_cols": ['["Acima do CDI (p.p.)", false]'],
-            "column_config": {
-                "Cotistas": {"d3NumberFormat": ",d"},
-                "Rendimento 12 meses (%)": {"d3NumberFormat": ",.1f"},
-                "CDI 12 meses (%)": {"d3NumberFormat": ",.1f"},
-                "Acima do CDI (p.p.)": {"d3NumberFormat": ",.1f"},
-            },
-            "adhoc_filters": [],
-            # show ALL accessible funds (paginated 20/page) — high limit so the
-            # query never hits it (no "row limit reached" warning)
-            "row_limit": 2000,
-            "page_length": 20,
-            "include_search": True,
-            "show_cell_bars": True,
-        },
-    ),
 ]
 
-# declarative removals: charts dropped from CHARTS are deleted on next run
-REMOVED_CHARTS = [
-    "Selic — meta × efetiva (mês a mês)",  # redundant: both lines overlap
-    # replaced by the CDA-deduplicated consolidated PL (gross daily sum
-    # double-counted fund-of-funds, overstating the industry by ~R$2 tri)
-    "Fundos — patrimônio líquido total (R$)",
-]
+# What each chart shows, in plain language (key = chart title). Not printed
+# under the charts any more — it becomes the chart's DESCRIPTION in Superset
+# (the "i" next to the title) and in the OpenMetadata catalogue
+# (scripts/om_descriptions.py keeps a copy; a test fails if they diverge).
+CAPTIONS = {
+    "Selic (% a.a.)": "Taxa básica de juros em vigor hoje (Selic), definida pelo Banco Central; é a referência de todo o crédito. Fonte: BACEN.",
+    "Inflação (% em 12m)": "Inflação oficial (IPCA): quanto os preços subiram nos 12 meses até o último mês divulgado. Fonte: IBGE.",
+    "Juro real (% a.a.)": "O juro que sobra depois de descontar a inflação — a Selic descontada do IPCA de 12 meses. Fonte: BACEN e IBGE.",
+    "Dólar (R$)": "Quanto custa um dólar em reais (cotação oficial PTAX do último dia útil), comparado a um mês antes. Fonte: BACEN.",
+    "Desemprego (%)": "Parcela da força de trabalho que procura emprego e não encontra, no último mês divulgado. Fonte: IBGE.",
+    "Dívida (% do PIB)": "Dívida bruta do governo geral, em % do PIB, no último mês divulgado. Fonte: BACEN.",
+    "As seis perguntas": "As seis perguntas do painel, cada uma com a resposta de uma linha escrita por regra a partir do dado mais recente. Fonte: BACEN, IBGE e CVM.",
+    "Resposta — Preços": "A inflação de 12 meses comparada à meta, ao teto e ao piso: dentro ou fora da meta. Fonte: IBGE e BACEN.",
+    "Resposta — Juros": "A Selic e o juro real, comparado ao juro neutro (o nível que nem acelera nem freia a economia). Fonte: BACEN.",
+    "Resposta — Câmbio": "A cotação do dólar e quanto a média do mês mudou em relação ao mesmo mês do ano anterior. Fonte: BACEN.",
+    "Resposta — Contas públicas": "O resultado primário em 12 meses (superávit ou déficit) e a dívida bruta, em % do PIB. Fonte: BACEN.",
+    "Resposta — Pagamentos": "O volume pago por PIX no último mês fechado e a fatia paga por empresas. Fonte: BACEN.",
+    "Resposta — Investimentos": "O patrimônio dos fundos, sem dupla contagem, e a fração deles que superou o CDI em 12 meses. Fonte: CVM e BACEN.",
+    "Inflação em 12 meses e a meta (%)": "A inflação (IPCA em 12 meses) comparada à meta do governo e às margens de teto e piso: entre as duas, a inflação está dentro da meta. Fonte: IBGE e BACEN.",
+    "O que mais encareceu em 12 meses (%)": "Quanto cada tipo de gasto subiu em 12 meses (último mês divulgado), do que mais encareceu ao que menos. A barra cinza é o IPCA cheio. Fonte: IBGE.",
+    "Selic e inflação (% ao ano)": "A Selic e a inflação (IPCA em 12 meses), mês a mês: a distância entre as duas linhas é o juro real. Fonte: BACEN e IBGE.",
+    "Inflação esperada para o ano seguinte menos a meta (p.p.)": "O quanto a inflação que o mercado espera para o ano seguinte se afasta da meta, em pontos percentuais: acima de zero, o mercado não acredita que a meta será cumprida. Fonte: BACEN (Focus).",
+    "Dólar e euro (R$, média do mês)": "Quantos reais custam um dólar e um euro, na média de cada mês. O eixo não começa no zero, para as oscilações ficarem visíveis. Fonte: BACEN (PTAX).",
+    "Dólar em 12 meses (%)": "A média do dólar em cada mês contra a do mesmo mês do ano anterior. Acima de zero, o dólar ficou mais caro (o real perdeu valor); abaixo, mais barato. Fonte: BACEN.",
+    "Dívida bruta (% do PIB)": "Tudo o que o governo deve, em proporção do tamanho da economia (% do PIB). O eixo não começa no zero, para a trajetória aparecer. Fonte: BACEN.",
+    "Resultado primário em 12 meses (% do PIB)": "Receitas menos despesas do governo central em 12 meses, sem contar os juros da dívida. Acima de zero = superávit (sobrou); abaixo = déficit (faltou). Fonte: BACEN.",
+    "Volume de PIX por mês (R$ trilhões)": "Quanto dinheiro circulou por PIX a cada mês, em trilhões de reais (só meses já fechados). Fonte: BACEN.",
+    "PIX das pessoas por habitante — 10 maiores (R$)": "Os dez estados em que as pessoas físicas mais pagam por PIX, por habitante, no último mês fechado. Não entram as empresas, que respondem pela maior parte do volume. Fonte: BACEN e IBGE.",
+    "Quem paga (% do valor)": "Fatia do valor pago por PIX que vem de empresas (CNPJ) e de pessoas (CPF), no último mês fechado. Fonte: BACEN.",
+    "Em que região (% do valor)": "Fatia de cada região no valor pago por PIX no último mês fechado (as cinco somam 100%). Fonte: BACEN.",
+    "Patrimônio dos fundos (R$ trilhões)": "Tamanho da indústria de fundos: o valor sem dupla contagem (sem contar duas vezes o dinheiro de fundos que aplicam em outros fundos) e o valor bruto somado. A linha sem dupla contagem é interrompida nos meses em que a carteira de cotas da CVM está incompleta. Fonte: CVM.",
+    "Captação líquida por mês (R$ bilhões)": "Aplicações menos resgates a cada mês, somando todos os fundos: acima de zero, entrou mais dinheiro do que saiu. Inclui fundos que aplicam em outros fundos, então parte do fluxo aparece mais de uma vez. Fonte: CVM.",
+    "Fundos que superam o CDI em 12 meses (%)": "Que fração dos fundos rendeu mais que o CDI (referência da renda fixa) nos 12 meses anteriores, mês a mês. Fonte: CVM e BACEN.",
+    "Quem supera o CDI, por tipo de fundo (%)": "Dos fundos de cada tipo, que fração rendeu mais que o CDI em 12 meses (último mês disponível). Não inclui os FMP-FGTS, fundos de privatização que só recebem recursos do FGTS. Fonte: CVM e BACEN.",
+    "De onde vêm os dados": "Cada fonte do painel, o que ela traz, até quando vai o dado mais recente e o link para os dados originais (BACEN, IBGE, CVM).",
+}
 
-# dashboard narrative: markdown section headers + chart rows
-# ("md", text) renders a header; ("row", [(chart idx, width, height), ...])
+# Heights are in Superset grid units (1u ≈ 8px); widths in twelfths of the page.
+KPI = (2, 30)  # six across
+ANSWER = (12, 10)  # the question + one-line answer that opens a tab
+HALF = (6, 44)  # two charts per row
+
+# The dashboard, tab by tab:
+#   ("tab", title)   opens a tab;
+#   ("band", cells)  the dark band of headline numbers;
+#   ("row", cells)   a row of charts.
+# A cell is (chart title, width, height).
 LAYOUT = [
-    ("row", [(0, 3, 30), (1, 3, 30), (2, 3, 30), (3, 3, 30)]),
-    ("row", [(31, 12, 30)]),
+    ("tab", "Hoje"),
     (
-        "md",
-        "## 📈 Juros & Inflação\n"
-        "O coração da economia: o Banco Central sobe a **Selic** (o juro "
-        "básico) quando a inflação (**IPCA**) ameaça furar a **meta** do "
-        "governo. O **juro real** é o que sobra desse juro depois de "
-        "descontar a inflação — a verdadeira medida de quanto o crédito "
-        "está apertado. Aqui também o que move cada ciclo: preços no atacado "
-        "(IGP-M), câmbio e atividade; o que o mercado **espera** de inflação "
-        "(pesquisa Focus); o **núcleo** (inflação sem os itens que mais "
-        "oscilam, para ver a tendência); e a **desancoragem** — quando o "
-        "mercado deixa de acreditar na meta.",
+        "band",
+        [
+            ("Selic (% a.a.)", *KPI),
+            ("Inflação (% em 12m)", *KPI),
+            ("Juro real (% a.a.)", *KPI),
+            ("Dólar (R$)", *KPI),
+            ("Desemprego (%)", *KPI),
+            ("Dívida (% do PIB)", *KPI),
+        ],
     ),
-    ("row", [(4, 12, 42)]),
-    ("row", [(21, 6, 40), (22, 6, 40)]),
-    ("row", [(14, 6, 40), (17, 6, 40)]),
-    ("row", [(15, 12, 40)]),
-    ("row", [(16, 6, 40), (23, 6, 40)]),
+    ("row", [("As seis perguntas", 12, 26)]),
+    ("tab", "Preços"),
+    ("row", [("Resposta — Preços", *ANSWER)]),
     (
-        "md",
-        "## 🏛️ Fiscal\n"
-        "A saúde das contas do governo — o pano de fundo de todo juro no "
-        "Brasil. A **dívida bruta** (quanto o governo deve, em % do PIB) e o "
-        "**resultado primário** dos últimos 12 meses (se o governo gasta "
-        "menos do que arrecada; abaixo de zero = déficit, gastou mais). "
-        "Dívida alta somada a déficit faz o país pagar mais caro para se "
-        "financiar — e isso mantém os juros lá em cima.",
+        "row",
+        [
+            ("Inflação em 12 meses e a meta (%)", *HALF),
+            ("O que mais encareceu em 12 meses (%)", *HALF),
+        ],
     ),
-    ("row", [(24, 12, 40)]),
+    ("tab", "Juros"),
+    ("row", [("Resposta — Juros", *ANSWER)]),
     (
-        "md",
-        "## 🎓 Economia aplicada\n"
-        "Três modelos clássicos da teoria econômica aplicados ao Brasil de "
-        "hoje. A **Regra de Taylor** estima qual Selic 'faria sentido' dada "
-        "a inflação esperada e o ritmo da economia — uma régua para julgar "
-        "se o juro está alto ou baixo. O **r × g** compara o juro real (r) "
-        "com o crescimento da economia (g): com a dívida perto de 80% do "
-        "PIB, juro acima do crescimento faz a dívida crescer sozinha, e só "
-        "um governo que gasta menos do que arrecada a estanca. A **Curva de "
-        "Phillips** mostra a velha gangorra entre desemprego e inflação — "
-        "hoje desemprego na mínima e inflação acima da meta, sinal de uma "
-        "economia girando a todo vapor.",
+        "row",
+        [
+            ("Selic e inflação (% ao ano)", *HALF),
+            ("Inflação esperada para o ano seguinte menos a meta (p.p.)", *HALF),
+        ],
     ),
-    ("row", [(26, 12, 40)]),
-    ("row", [(27, 6, 40), (28, 6, 40)]),
+    ("tab", "Câmbio"),
+    ("row", [("Resposta — Câmbio", *ANSWER)]),
     (
-        "md",
-        "## 💱 Câmbio\n"
-        "O dólar sob três ângulos: o **nível** (quanto custa hoje), a "
-        "**tendência** (a média dos últimos 30 dias, que filtra o ruído do "
-        "dia a dia) e o **risco** (o quanto a cotação balança — quanto mais "
-        "balança, mais imprevisível).",
+        "row",
+        [
+            ("Dólar e euro (R$, média do mês)", *HALF),
+            ("Dólar em 12 meses (%)", *HALF),
+        ],
     ),
-    ("row", [(5, 12, 50)]),
-    ("row", [(8, 12, 50)]),
-    ("row", [(9, 12, 36)]),
+    ("tab", "Contas públicas"),
+    ("row", [("Resposta — Contas públicas", *ANSWER)]),
     (
-        "md",
-        "## ⚡ PIX\n"
-        "O pagamento instantâneo que virou rotina no Brasil. Quanto circula "
-        "por mês no país, uma **projeção** simples dos próximos 6 meses, o "
-        "**valor médio** de cada transação, como se divide entre as regiões "
-        "e quanto cada habitante movimenta **por estado** (usando a "
-        "população do IBGE).",
+        "row",
+        [
+            ("Dívida bruta (% do PIB)", *HALF),
+            ("Resultado primário em 12 meses (% do PIB)", *HALF),
+        ],
     ),
-    ("row", [(6, 6, 38), (10, 6, 38)]),
-    ("row", [(11, 6, 38), (12, 6, 38)]),
-    ("row", [(25, 6, 50), (20, 6, 50)]),
-    ("row", [(29, 12, 40)]),
+    ("tab", "Pagamentos"),
+    ("row", [("Resposta — Pagamentos", *ANSWER)]),
     (
-        "md",
-        "## 🏦 Fundos de investimento\n"
-        "Onde o brasileiro investe. O **tamanho** da indústria de fundos é "
-        "medido 'limpo': como um fundo pode investir em outro, o mesmo "
-        "dinheiro apareceria duas vezes — descontamos isso (carteira CDA da "
-        "CVM) e chegamos a ~R$10–11 tri, o número comparável ao da ANBIMA. "
-        "As barras mostram o **fluxo** do mês: dinheiro que entrou menos o "
-        "que saiu — **acima de zero entrou**, **abaixo de zero saiu** "
-        "(comum quando o juro cai e na época do Imposto de Renda). Os fluxos "
-        "abrem **por tipo de fundo**, e a régua final: quantos fundos "
-        "**superaram o CDI** (a referência da renda fixa) em 12 meses.",
+        "row",
+        [
+            ("Volume de PIX por mês (R$ trilhões)", 6, 50),
+            ("PIX das pessoas por habitante — 10 maiores (R$)", 6, 50),
+        ],
     ),
-    ("row", [(7, 6, 38), (13, 6, 38)]),
-    ("row", [(18, 6, 38), (19, 6, 38)]),
-    # the two CDI views: which CLASSES beat it, then which named FUNDS beat it
-    ("row", [(32, 12, 40)]),
-    ("row", [(33, 12, 58)]),
-    ("row", [(30, 12, 40)]),
+    (
+        "row",
+        [
+            ("Quem paga (% do valor)", 6, 28),
+            ("Em que região (% do valor)", 6, 28),
+        ],
+    ),
+    ("tab", "Investimentos"),
+    ("row", [("Resposta — Investimentos", *ANSWER)]),
+    (
+        "row",
+        [
+            ("Patrimônio dos fundos (R$ trilhões)", *HALF),
+            ("Captação líquida por mês (R$ bilhões)", *HALF),
+        ],
+    ),
+    (
+        "row",
+        [
+            ("Fundos que superam o CDI em 12 meses (%)", *HALF),
+            ("Quem supera o CDI, por tipo de fundo (%)", *HALF),
+        ],
+    ),
+    ("tab", "Fontes"),
+    ("row", [("De onde vêm os dados", 12, 34)]),
 ]
 
 
-def build_native_filters(datasets: dict) -> list[dict]:
-    """Interactive dashboard filters: a global time range plus a PIX region
-    selector. The time filter applies to every time-series chart; the region
-    filter auto-applies only to charts whose dataset carries `regiao`.
+def build_native_filters() -> list[dict]:
+    """The dashboard's one interactive filter: a time range for every tab.
+
+    The "latest month" charts (rankings, the state table, the answer
+    texts) read snapshot datasets with no date column, so the filter narrows the
+    time series and leaves the snapshots alone.
     """
-    filters = [
+    return [
         {
             "id": "NATIVE_FILTER-periodo",
             "name": "Período",
@@ -896,122 +1291,41 @@ def build_native_filters(datasets: dict) -> list[dict]:
             "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
         }
     ]
-    pix = datasets.get("fct_pix_uf_mensal")
-    if pix is not None:
-        filters.append(
-            {
-                "id": "NATIVE_FILTER-regiao",
-                "name": "Região (PIX)",
-                "filterType": "filter_select",
-                "type": "NATIVE_FILTER",
-                "targets": [{"datasetId": pix.id, "column": {"name": "regiao"}}],
-                "controlValues": {
-                    "multiSelect": True,
-                    "enableEmptyFilter": False,
-                    "inverseSelection": False,
-                    "searchAllOptions": False,
-                    "defaultToFirstItem": False,
-                },
-                "defaultDataMask": {"filterState": {}},
-                "cascadeParentIds": [],
-                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
-            }
-        )
-    pessoa = datasets.get("fct_pix_pessoa_mensal")
-    if pessoa is not None:
-        filters.append(
-            {
-                "id": "NATIVE_FILTER-tipopessoa",
-                "name": "Pessoa · PIX (CPF/CNPJ)",
-                "filterType": "filter_select",
-                "type": "NATIVE_FILTER",
-                "targets": [
-                    {"datasetId": pessoa.id, "column": {"name": "tipo_pessoa"}}
-                ],
-                "controlValues": {
-                    "multiSelect": True,
-                    "enableEmptyFilter": False,
-                    "inverseSelection": False,
-                    "searchAllOptions": False,
-                    "defaultToFirstItem": False,
-                },
-                "defaultDataMask": {"filterState": {}},
-                "cascadeParentIds": [],
-                "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
-            }
-        )
-    return filters
 
 
-# one-line caption rendered under each chart (key = index in CHARTS) explaining
-# the series and the data in plain language
-CAPTIONS = {
-    0: "Taxa básica de juros em vigor hoje (Selic), definida pelo Banco Central; é a referência de todo o crédito. O selo varia vs um mês atrás. Fonte: BACEN.",
-    1: "Inflação oficial: quanto os preços subiram nos últimos 12 meses. O selo varia vs o mês anterior. Fonte: IBGE.",
-    2: "O juro que sobra depois de descontar a inflação — o ganho 'de verdade' (Selic menos IPCA de 12 meses). Fonte: BACEN/IBGE.",
-    3: "Quanto custa um dólar em reais (cotação oficial PTAX). O selo varia vs o mês anterior. Fonte: BACEN.",
-    4: "Três linhas: a Selic, a inflação (IPCA 12m) e o juro real — a diferença entre as duas. Fonte: BACEN/IBGE.",
-    5: "Quantos reais valem um dólar (USD/BRL) e um euro (EUR/BRL) ao longo do tempo. Fonte: BACEN (PTAX).",
-    6: "Quanto dinheiro circulou por PIX a cada mês, em reais. Fonte: BACEN.",
-    7: "Tamanho da indústria de fundos: o valor 'limpo' (sem contar o mesmo dinheiro duas vezes) vs o valor bruto somado. Fonte: CVM.",
-    8: "Cotação diária do dólar vs sua média dos últimos 30 dias — a média revela a tendência por trás do sobe-e-desce. Fonte: BACEN.",
-    9: "O quanto o dólar 'balança' (volatilidade): quanto maior, mais imprevisível e arriscado está o câmbio. Fonte: BACEN.",
-    10: "Volume de PIX já realizado (azul) e uma projeção simples para os próximos 6 meses (laranja). Fonte: BACEN.",
-    11: "Valor médio de cada PIX — o total pago dividido pelo número de transações. Fonte: BACEN.",
-    12: "Volume pago por PIX a cada mês, empilhado pelas cinco regiões do país. Fonte: BACEN.",
-    13: "Barras: dinheiro que entrou menos o que saiu dos fundos no mês; linha: a Selic média. Fonte: CVM e BACEN.",
-    14: "A inflação (IPCA 12m, vermelho) comparada à meta do governo e às suas margens de teto e piso. Fonte: IBGE e BACEN.",
-    15: "A inflação ao lado do que costuma puxá-la: preços no atacado (IGP-M), dólar e atividade econômica. Fonte: IBGE, FGV e BACEN.",
-    16: "A inflação de 12 meses dividida pelos principais tipos de gasto (alimentação, transporte, moradia…). Fonte: IBGE.",
-    17: "O que o mercado financeiro espera de inflação (pesquisa Focus do BC) vs a meta e o que de fato ocorreu. Fonte: BACEN (Focus).",
-    18: "Dinheiro que entrou menos o que saiu dos fundos a cada mês, separado por tipo de fundo. Fonte: CVM.",
-    19: "Que fração dos fundos rendeu mais que o CDI (referência da renda fixa) nos últimos 12 meses. Fonte: CVM.",
-    20: "Estados ordenados por quanto cada habitante movimenta em PIX, com o valor médio e a população. Fonte: BACEN e IBGE.",
-    21: "Três formas de medir o juro descontada a inflação: contra a esperada, contra a ocorrida e o juro de equilíbrio. Fonte: BACEN.",
-    22: "O quanto a inflação esperada pelo mercado se afasta da meta — termômetro da confiança no Banco Central. Fonte: BACEN (Focus).",
-    23: "Inflação cheia vs o 'núcleo' (sem os itens que mais oscilam) e o % de produtos com preço em alta. Fonte: IBGE e BACEN.",
-    24: "A dívida do governo (% do PIB, linha) e se as contas do ano fecham no azul ou no vermelho (barras). Fonte: BACEN.",
-    25: "Mapa do Brasil colorido por quanto cada habitante movimenta em PIX, estado a estado. Fonte: BACEN e IBGE.",
-    26: "A Selic praticada vs a que um modelo econômico clássico (a Regra de Taylor) recomendaria. Fonte: BACEN/IBGE.",
-    27: "Juro real (r) vs crescimento da economia (g): se o juro supera o crescimento e a dívida é alta, ela cresce sozinha. Fonte: BACEN/IBGE.",
-    28: "A relação entre desemprego e inflação: quando o desemprego cai demais, a inflação tende a subir. Fonte: IBGE.",
-    29: "Volume pago por PIX a cada mês, separando pessoas (CPF) de empresas (CNPJ). Fonte: BACEN.",
-    30: "Número de investidores (linha) vs a quantidade de fundos disponíveis no mercado. Fonte: CVM.",
-    31: "Quando cada fonte foi atualizada pela última vez e o link para os dados originais (BACEN, CVM, IBGE).",
-    32: "Dos fundos de cada tipo (Ações, Multimercado, Renda Fixa…), que fração rendeu mais que o CDI em 12 meses. Fonte: CVM e BACEN.",
-    33: "Todos os fundos acessíveis (ao menos 100 cotistas e R$10 mi de patrimônio — exclui veículos exclusivos de 1 investidor) que superaram o CDI no último ano, ordenados pela vantagem (use a busca e as páginas). 'Rendimento 12 meses' = quanto o fundo rendeu; 'CDI 12 meses' = a renda fixa de referência no mesmo período; 'Acima do CDI' = a diferença, em pontos percentuais (p.p.). Fonte: CVM e BACEN.",
-}
+def build_dashboard_metadata() -> dict:
+    """The dashboard's json_metadata (filters, colors, filter-bar placement)."""
+    return {
+        "refresh_frequency": 0,
+        # NO dashboard-level "color_scheme": Superset pushes it into every
+        # chart's form data. Series colors do not need it: label_colors pins
+        # them by name.
+        "label_colors": LABEL_COLORS,
+        "expanded_slices": {},
+        # no cross-filtering: a click on a bar (or on the text blocks, which are
+        # table charts) would silently filter the other charts of the tab
+        "cross_filters_enabled": False,
+        # filters across the TOP instead of the left rail (frees width)
+        "filter_bar_orientation": "HORIZONTAL",
+        "native_filter_configuration": build_native_filters(),
+    }
 
 
-def _md_height(text: str) -> int:
-    # markdown blocks CLIP/rolam em modo de visualização → dimensionar p/ caber
-    # SEM sobrar muito e SEM gerar barra de rolagem. Calibrado medindo o render:
-    # 1 unidade da grade ≈ 8px; ~120 chars/linha em largura cheia; +5 cobre o
-    # título (## maior) e o padding interno.
-    lines = len(text) // 120 + text.count("\n") + 1
-    return max(13, lines * 3 + 5)
+def build_position(chart_ids: dict[str, int], chart_uuids: dict[str, str]) -> dict:
+    """The dashboard's position_json: one TAB per ("tab", title), rows inside.
 
-
-def _cap_height(text: str, width: int) -> int:
-    # a legenda ocupa width/12 da página → coluna mais estreita quebra mais linhas.
-    # Calibrado pelo render (1u≈8px): 1 linha≈8u, 2≈11u, 4≈17u → linhas*3 + 5,
-    # com ~14 chars por unidade de largura (≈42 numa coluna de 1/4).
-    per_line = max(1, width * 14)
-    return max(8, (len(text) // per_line + 1) * 3 + 5)
-
-
-def build_position(chart_ids: dict[int, int], chart_uuids: dict[int, str]) -> dict:
-    # Tabbed layout: rows that appear BEFORE the first markdown section (the KPI
-    # cards) stay pinned at the top, always visible; each "## ..." markdown opens
-    # a new TAB whose label is that header and whose first cell is the section's
-    # explanatory text, followed by its chart rows.
+    chart_ids / chart_uuids are keyed by chart TITLE. A chart missing from them
+    (its dataset is not in the warehouse yet) is skipped; a row left empty is
+    not created.
+    """
+    tabs_id = "TABS-main"
     pos = {
         "DASHBOARD_VERSION_KEY": "v2",
         "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
         "GRID_ID": {
             "type": "GRID",
             "id": "GRID_ID",
-            "children": [],
+            "children": [tabs_id],
             "parents": ["ROOT_ID"],
         },
         "HEADER_ID": {
@@ -1019,23 +1333,47 @@ def build_position(chart_ids: dict[int, int], chart_uuids: dict[int, str]) -> di
             "type": "HEADER",
             "meta": {"text": DASH_TITLE},
         },
+        tabs_id: {
+            "type": "TABS",
+            "id": tabs_id,
+            "children": [],
+            "parents": ["ROOT_ID", "GRID_ID"],
+            "meta": {},
+        },
     }
-    tabs_id = "TABS-main"
-
-    def make_row(r: int, content: list, ancestry: list[str]) -> list[str]:
+    tab_id = None
+    for r, (kind, content) in enumerate(LAYOUT):
+        if kind == "tab":
+            tab_id = f"TAB-{r}"
+            pos[tabs_id]["children"].append(tab_id)
+            pos[tab_id] = {
+                "type": "TAB",
+                "id": tab_id,
+                "children": [],
+                "parents": ["ROOT_ID", "GRID_ID", tabs_id],
+                "meta": {"text": content},
+            }
+            continue
         cells = [cell for cell in content if cell[0] in chart_ids]
-        if not cells:
-            return []
+        if not cells or tab_id is None:
+            continue
+        ancestry = ["ROOT_ID", "GRID_ID", tabs_id, tab_id]
         row_id = f"ROW-{r}"
+        pos[tab_id]["children"].append(row_id)
         pos[row_id] = {
             "type": "ROW",
             "id": row_id,
             "children": [],
             "parents": ancestry,
-            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+            # the band is the ONLY "white" row: DASHBOARD_CSS paints it dark
+            "meta": {
+                "background": "BACKGROUND_WHITE"
+                if kind == "band"
+                else "BACKGROUND_TRANSPARENT"
+            },
         }
-        for idx, width, height in cells:
-            cid = f"CHART-{chart_ids[idx]}"
+        for name, width, height in cells:
+            cid = f"CHART-{chart_ids[name]}"
             pos[row_id]["children"].append(cid)
             pos[cid] = {
                 "type": "CHART",
@@ -1043,89 +1381,16 @@ def build_position(chart_ids: dict[int, int], chart_uuids: dict[int, str]) -> di
                 "children": [],
                 "parents": ancestry + [row_id],
                 "meta": {
-                    "chartId": chart_ids[idx],
-                    "sliceName": CHARTS[idx][0],
+                    "chartId": chart_ids[name],
+                    "sliceName": name,
                     "width": width,
                     "height": height,
                     # the slice's REAL uuid — Superset reconciles layout<->slices
                     # by uuid; a random one makes it think the slices aren't placed
                     # and append a duplicate flat set (see the doubled-layout bug).
-                    "uuid": chart_uuids[idx],
+                    "uuid": chart_uuids[name],
                 },
             }
-        rows = [row_id]
-        # a one-line caption row directly beneath, columns aligned to the charts
-        cap_cells = [(idx, w) for idx, w, _ in cells if CAPTIONS.get(idx)]
-        if cap_cells:
-            cap_row_id = f"ROWCAP-{r}"
-            pos[cap_row_id] = {
-                "type": "ROW",
-                "id": cap_row_id,
-                "children": [],
-                "parents": ancestry,
-                "meta": {"background": "BACKGROUND_TRANSPARENT"},
-            }
-            # one uniform height for the whole caption row (the tallest cell) so
-            # side-by-side caption cards line up instead of varying with text len
-            cap_h = max(_cap_height(CAPTIONS[idx], w) for idx, w in cap_cells)
-            for idx, width in cap_cells:
-                mid = f"CAPTION-{chart_ids[idx]}"
-                pos[cap_row_id]["children"].append(mid)
-                pos[mid] = {
-                    "type": "MARKDOWN",
-                    "id": mid,
-                    "children": [],
-                    "parents": ancestry + [cap_row_id],
-                    "meta": {
-                        "width": width,
-                        "height": cap_h,
-                        "code": CAPTIONS[idx],
-                    },
-                }
-            rows.append(cap_row_id)
-        return rows
-
-    tab_ids: list[str] = []
-    current_tab: tuple[str, list[str]] | None = None  # None = pre-tabs (top) region
-    for r, (kind, content) in enumerate(LAYOUT):
-        if kind == "md":
-            if tabs_id not in pos:  # create the TABS container on the first section
-                pos["GRID_ID"]["children"].append(tabs_id)
-                pos[tabs_id] = {
-                    "type": "TABS",
-                    "id": tabs_id,
-                    "children": tab_ids,
-                    "parents": ["ROOT_ID", "GRID_ID"],
-                    "meta": {},
-                }
-            tab_id = f"TAB-{r}"
-            tab_ids.append(tab_id)
-            label = content.split("\n", 1)[0].replace("## ", "").strip()
-            tab_anc = ["ROOT_ID", "GRID_ID", tabs_id, tab_id]
-            md_id = f"MARKDOWN-{r}"
-            pos[tab_id] = {
-                "type": "TAB",
-                "id": tab_id,
-                "children": [md_id],
-                "parents": ["ROOT_ID", "GRID_ID", tabs_id],
-                "meta": {"text": label},
-            }
-            pos[md_id] = {
-                "type": "MARKDOWN",
-                "id": md_id,
-                "children": [],
-                "parents": tab_anc,
-                "meta": {"width": 12, "height": _md_height(content), "code": content},
-            }
-            current_tab = (tab_id, tab_anc)
-            continue
-        if current_tab is None:  # KPI rows etc. — pinned above the tabs
-            for rid in make_row(r, content, ["ROOT_ID", "GRID_ID"]):
-                pos["GRID_ID"]["children"].append(rid)
-        else:
-            tab_id, tab_anc = current_tab
-            for rid in make_row(r, content, tab_anc):
-                pos[tab_id]["children"].append(rid)
     return pos
 
 
@@ -1290,31 +1555,46 @@ def main() -> None:
                     db.session.delete(ds)
                     db.session.flush()
                 continue
+            # friendly headers without quoted SQL aliases: label the physical
+            # columns via verbose_name (idempotent — only writes on change).
+            labels = COLUMN_LABELS.get(table, {})
+            for col in ds.columns:
+                want = labels.get(col.column_name)
+                if want and col.verbose_name != want:
+                    col.verbose_name = want
             datasets[table] = ds
             print(f"dataset {table} id={ds.id}")
 
-        # live freshness virtual dataset (max date per source, re-queried on load)
-        fresh = (
-            db.session.query(SqlaTable)
-            .filter_by(table_name="vw_freshness", database_id=database.id)
-            .one_or_none()
-        )
-        if fresh is None:
-            fresh = SqlaTable(table_name="vw_freshness", database=database)
-            db.session.add(fresh)
-        fresh.sql = FRESHNESS_SQL
-        db.session.flush()
-        try:
-            fresh.fetch_metadata()
-            datasets["vw_freshness"] = fresh
-            print(f"dataset vw_freshness id={fresh.id}")
-        except Exception as exc:  # noqa: BLE001 — warehouse may be empty on first deploy
-            print(f"dataset vw_freshness skipped: {exc}")
+        # virtual datasets: SQL that a chart metric cannot express (Superset
+        # blocks sub-queries in metric SQL), re-queried on every load.
+        for table, sql in VIRTUAL_DATASETS.items():
+            ds = (
+                db.session.query(SqlaTable)
+                .filter_by(table_name=table, database_id=database.id)
+                .one_or_none()
+            )
+            if ds is None:
+                ds = SqlaTable(table_name=table, database=database)
+                db.session.add(ds)
+            ds.sql = sql
+            db.session.flush()
+            try:
+                ds.fetch_metadata()
+            except Exception as exc:  # noqa: BLE001 — warehouse may be empty on first deploy
+                print(f"dataset {table} skipped: {exc}")
+                continue
+            labels = COLUMN_LABELS.get(table, {})
+            for col in ds.columns:
+                want = labels.get(col.column_name)
+                if want and col.verbose_name != want:
+                    col.verbose_name = want
+            datasets[table] = ds
+            print(f"dataset {table} id={ds.id}")
 
-        chart_ids: dict[int, int] = {}
-        chart_uuids: dict[int, str] = {}
+        chart_ids: dict[str, int] = {}
+        chart_uuids: dict[str, str] = {}
         slices: list[Slice] = []
-        for idx, (name, table, params) in enumerate(CHARTS):
+        for name, table, params in CHARTS:
             if table not in datasets:
                 print(f"chart '{name}': dataset unavailable, skipping")
                 continue
@@ -1340,16 +1620,13 @@ def main() -> None:
                 slc.params = full_params
                 slc.datasource_id = ds.id
                 action = "updated"
-            chart_ids[idx] = slc.id
-            chart_uuids[idx] = str(slc.uuid)
+            # the plain-language explanation travels with the chart (the "i"
+            # next to its title) instead of being printed under it
+            slc.description = CAPTIONS.get(name)
+            chart_ids[name] = slc.id
+            chart_uuids[name] = str(slc.uuid)
             slices.append(slc)
             print(f"chart '{name}' id={slc.id} ({action})")
-
-        for name in REMOVED_CHARTS:
-            stale = db.session.query(Slice).filter_by(slice_name=name).one_or_none()
-            if stale is not None:
-                db.session.delete(stale)
-                print(f"chart '{name}' deleted (declarative removal)")
 
         if not slices:
             db.session.commit()
@@ -1362,21 +1639,11 @@ def main() -> None:
             db.session.add(dash)
         dash.dashboard_title = DASH_TITLE  # declarative: renames propagate
         dash.published = True
-        dash.css = DASHBOARD_CSS  # declarative UX styling (tabs + chart cards)
+        dash.css = DASHBOARD_CSS  # declarative UX styling (tabs, band, text)
         dash.owners = [admin] if admin else []
         dash.slices = slices
         dash.position_json = json.dumps(build_position(chart_ids, chart_uuids))
-        dash.json_metadata = json.dumps(
-            {
-                "refresh_frequency": 0,
-                "color_scheme": "supersetColors",
-                "label_colors": LABEL_COLORS,
-                "expanded_slices": {},
-                # filters across the TOP instead of the left rail (frees width)
-                "filter_bar_orientation": "HORIZONTAL",
-                "native_filter_configuration": build_native_filters(datasets),
-            }
-        )
+        dash.json_metadata = json.dumps(build_dashboard_metadata())
         # Declarative ownership: this dashboard fully owns its charts. Any slice
         # no longer in the managed set and not attached to another dashboard is an
         # orphan — e.g. left behind by a rename, where the new name is created as a
@@ -1386,7 +1653,18 @@ def main() -> None:
         managed = {s.id for s in slices}
         # L8: scope the prune to charts on THIS project's datasets only, so a
         # shared Superset instance never loses unrelated standalone charts.
-        our_table_ids = {ds.id for ds in datasets.values()}
+        retired = [
+            ds
+            for ds in (
+                db.session.query(SqlaTable)
+                .filter_by(table_name=table, database_id=database.id)
+                .one_or_none()
+                for table in RETIRED_VIRTUAL_DATASETS
+            )
+            if ds is not None
+        ]
+        # ...including the retired virtual datasets: their charts are orphans too
+        our_table_ids = {ds.id for ds in datasets.values()} | {ds.id for ds in retired}
         for orphan in db.session.query(Slice).all():
             if (
                 orphan.id not in managed
@@ -1395,6 +1673,15 @@ def main() -> None:
             ):
                 print(f"chart '{orphan.slice_name}' id={orphan.id} pruned (orphan)")
                 db.session.delete(orphan)
+        db.session.flush()
+        # a retired dataset goes away once nothing reads it any more
+        for ds in retired:
+            in_use = db.session.query(Slice).filter_by(datasource_id=ds.id).count()
+            if in_use:
+                print(f"dataset {ds.table_name} kept: {in_use} chart(s) still read it")
+                continue
+            print(f"dataset {ds.table_name} deleted (retired)")
+            db.session.delete(ds)
         db.session.commit()
         print(f"dashboard id={dash.id} published -> /superset/dashboard/{DASH_SLUG}/")
 

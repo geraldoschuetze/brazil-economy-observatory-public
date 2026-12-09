@@ -43,72 +43,19 @@ DB_SERVICE = os.environ.get("OM_DB_SERVICE", "brazil-economy-warehouse")
 DB_NAME = os.environ.get("OM_DB_NAME", "brazil_economy")
 
 # ---------------------------------------------------------------------------
-# The 5 missing charts: slice_id, title, viz_type, datasource table, schema
-# Lineage: mart_table → chart (table as upstream, chart as downstream)
+# Charts the connector skipped: slice_id, title, viz_type, datasource table,
+# schema. Lineage: mart_table → chart (table as upstream, chart as downstream).
+#
+# EMPTY on purpose since the dashboard was rebuilt around questions (2026-12):
+# the five charts once listed here ("Fundos — cotistas × nº de fundos", "Origem
+# dos dados", "PIX — pessoas físicas × jurídicas", "Fundos — % que supera o CDI
+# por classe" and "Fundos — quais superam o CDI") no longer exist in Superset,
+# and registering them would put phantom charts in the catalog. If a connector
+# run skips charts of the new dashboard, list them here in this shape:
+#   {"slice_id": 99, "name": "<chart title>", "viz_type": "table", "chart_type": "Table",
+#    "mart_schema": "marts", "mart_table": "<mart>", "description": "<pt-BR>"}
 # ---------------------------------------------------------------------------
-MISSING_CHARTS = [
-    {
-        "slice_id": 31,
-        "name": "Fundos — cotistas × nº de fundos (indústria)",
-        "viz_type": "mixed_timeseries",
-        "chart_type": "Other",
-        "mart_schema": "marts",
-        "mart_table": "fct_fundos_diario",
-        "description": (
-            "Número de investidores (linha) vs a quantidade de fundos disponíveis "
-            "no mercado. Fonte: CVM."
-        ),
-    },
-    {
-        "slice_id": 35,
-        "name": "🔗 Origem dos dados",
-        "viz_type": "table",
-        "chart_type": "Table",
-        "mart_schema": None,  # vw_freshness is a view — skip lineage
-        "mart_table": None,
-        "description": (
-            "Quando cada fonte foi atualizada pela última vez e o link para os dados "
-            "originais (BACEN, CVM, IBGE)."
-        ),
-    },
-    {
-        "slice_id": 39,
-        "name": "PIX — pessoas físicas × jurídicas (volume pago)",
-        "viz_type": "echarts_timeseries_bar",
-        "chart_type": "Other",
-        "mart_schema": "marts",
-        "mart_table": "fct_pix_pessoa_mensal",
-        "description": (
-            "Volume pago por PIX a cada mês, separando pessoas (CPF) de empresas (CNPJ). "
-            "Fonte: BACEN."
-        ),
-    },
-    {
-        "slice_id": 40,
-        "name": "Fundos — % que supera o CDI por classe (12 meses)",
-        "viz_type": "echarts_timeseries_line",
-        "chart_type": "Other",
-        "mart_schema": "marts",
-        "mart_table": "fct_fundos_cdi_classe_mensal",
-        "description": (
-            "Dos fundos de cada tipo (Ações, Multimercado, Renda Fixa…), que fração "
-            "rendeu mais que o CDI em 12 meses. Fonte: CVM e BACEN."
-        ),
-    },
-    {
-        "slice_id": 42,
-        "name": "Fundos — quais superam o CDI (12 meses)",
-        "viz_type": "table",
-        "chart_type": "Table",
-        "mart_schema": "marts",
-        "mart_table": "fct_fundos_top_cdi",
-        "description": (
-            "Todos os fundos acessíveis (ao menos 100 cotistas e R$10 mi de patrimônio) "
-            "que superaram o CDI no último ano, ordenados pela vantagem. "
-            "'Acima do CDI' = diferença em pontos percentuais. Fonte: CVM e BACEN."
-        ),
-    },
-]
+MISSING_CHARTS: list[dict] = []
 
 
 # ---------------------------------------------------------------------------

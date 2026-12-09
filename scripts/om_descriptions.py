@@ -24,152 +24,148 @@ SUPERSET_SERVICE = "brazil-economy-superset"
 # ---------------------------------------------------------------------------
 # Descrições curadas (copiadas de superset/bootstrap_dashboard.py · CAPTIONS,
 # indexadas pelo título exato do chart). Textos originais em PT-BR.
+# tests/test_bootstrap_dashboard.py falha se este dicionário divergir das
+# legendas do dashboard (título renomeado ou texto alterado só de um lado).
 # ---------------------------------------------------------------------------
 
 CHART_DESC: dict[str, str] = {
-    "Selic meta (% a.a.)": (
-        "Taxa básica de juros em vigor hoje (Selic), definida pelo Banco Central; "
-        "é a referência de todo o crédito. O selo varia vs um mês atrás. Fonte: BACEN."
+    "Selic (% a.a.)": (
+        "Taxa básica de juros em vigor hoje (Selic), definida pelo Banco Central; é a"
+        " referência de todo o crédito. Fonte: BACEN."
     ),
-    "IPCA 12 meses (%)": (
-        "Inflação oficial: quanto os preços subiram nos últimos 12 meses. "
-        "O selo varia vs o mês anterior. Fonte: IBGE."
+    "Inflação (% em 12m)": (
+        "Inflação oficial (IPCA): quanto os preços subiram nos 12 meses até o último "
+        "mês divulgado. Fonte: IBGE."
     ),
-    "Juro real 12m (%)": (
-        "O juro que sobra depois de descontar a inflação — o ganho 'de verdade' "
-        "(Selic menos IPCA de 12 meses). Fonte: BACEN/IBGE."
+    "Juro real (% a.a.)": (
+        "O juro que sobra depois de descontar a inflação — a Selic descontada do IPCA"
+        " de 12 meses. Fonte: BACEN e IBGE."
     ),
     "Dólar (R$)": (
-        "Quanto custa um dólar em reais (cotação oficial PTAX). "
-        "O selo varia vs o mês anterior. Fonte: BACEN."
+        "Quanto custa um dólar em reais (cotação oficial PTAX do último dia útil), "
+        "comparado a um mês antes. Fonte: BACEN."
     ),
-    "Selic × IPCA × Juro real": (
-        "Três linhas: a Selic, a inflação (IPCA 12m) e o juro real — "
-        "a diferença entre as duas. Fonte: BACEN/IBGE."
+    "Desemprego (%)": (
+        "Parcela da força de trabalho que procura emprego e não encontra, no último "
+        "mês divulgado. Fonte: IBGE."
     ),
-    "Câmbio — dólar e euro (R$)": (
-        "Quantos reais valem um dólar (USD/BRL) e um euro (EUR/BRL) ao longo do tempo. "
-        "Fonte: BACEN (PTAX)."
+    "Dívida (% do PIB)": (
+        "Dívida bruta do governo geral, em % do PIB, no último mês divulgado. Fonte: "
+        "BACEN."
     ),
-    "PIX — volume pago por mês (R$)": (
-        "Quanto dinheiro circulou por PIX a cada mês, em reais. Fonte: BACEN."
+    "As seis perguntas": (
+        "As seis perguntas do painel, cada uma com a resposta de uma linha escrita "
+        "por regra a partir do dado mais recente. Fonte: BACEN, IBGE e CVM."
     ),
-    "Fundos — patrimônio líquido da indústria (consolidado)": (
-        "Tamanho da indústria de fundos: o valor 'limpo' (sem contar o mesmo dinheiro "
-        "duas vezes) vs o valor bruto somado. Fonte: CVM."
+    "Resposta — Preços": (
+        "A inflação de 12 meses comparada à meta, ao teto e ao piso: dentro ou fora "
+        "da meta. Fonte: IBGE e BACEN."
     ),
-    "Dólar — à vista × média móvel 30d": (
-        "Cotação diária do dólar vs sua média dos últimos 30 dias — "
-        "a média revela a tendência por trás do sobe-e-desce. Fonte: BACEN."
+    "Resposta — Juros": (
+        "A Selic e o juro real, comparado ao juro neutro (o nível que nem acelera nem"
+        " freia a economia). Fonte: BACEN."
     ),
-    "Dólar — volatilidade 30d anualizada": (
-        "O quanto o dólar 'balança' (volatilidade): quanto maior, "
-        "mais imprevisível e arriscado está o câmbio. Fonte: BACEN."
+    "Resposta — Câmbio": (
+        "A cotação do dólar e quanto a média do mês mudou em relação ao mesmo mês do "
+        "ano anterior. Fonte: BACEN."
     ),
-    "PIX — realizado × projeção linear (6 meses)": (
-        "Volume de PIX já realizado (azul) e uma projeção simples para os próximos "
-        "6 meses (laranja). Fonte: BACEN."
+    "Resposta — Contas públicas": (
+        "O resultado primário em 12 meses (superávit ou déficit) e a dívida bruta, em"
+        " % do PIB. Fonte: BACEN."
     ),
-    "PIX — ticket médio nacional (R$)": (
-        "Valor médio de cada PIX — o total pago dividido pelo número de transações. "
+    "Resposta — Pagamentos": (
+        "O volume pago por PIX no último mês fechado e a fatia paga por empresas. "
         "Fonte: BACEN."
     ),
-    "PIX — volume por região": (
-        "Volume pago por PIX a cada mês, empilhado pelas cinco regiões do país. "
+    "Resposta — Investimentos": (
+        "O patrimônio dos fundos, sem dupla contagem, e a fração deles que superou o "
+        "CDI em 12 meses. Fonte: CVM e BACEN."
+    ),
+    "Inflação em 12 meses e a meta (%)": (
+        "A inflação (IPCA em 12 meses) comparada à meta do governo e às margens de "
+        "teto e piso: entre as duas, a inflação está dentro da meta. Fonte: IBGE e "
+        "BACEN."
+    ),
+    "O que mais encareceu em 12 meses (%)": (
+        "Quanto cada tipo de gasto subiu em 12 meses (último mês divulgado), do que "
+        "mais encareceu ao que menos. A barra cinza é o IPCA cheio. Fonte: IBGE."
+    ),
+    "Selic e inflação (% ao ano)": (
+        "A Selic e a inflação (IPCA em 12 meses), mês a mês: a distância entre as "
+        "duas linhas é o juro real. Fonte: BACEN e IBGE."
+    ),
+    "Inflação esperada para o ano seguinte menos a meta (p.p.)": (
+        "O quanto a inflação que o mercado espera para o ano seguinte se afasta da "
+        "meta, em pontos percentuais: acima de zero, o mercado não acredita que a "
+        "meta será cumprida. Fonte: BACEN (Focus)."
+    ),
+    "Dólar e euro (R$, média do mês)": (
+        "Quantos reais custam um dólar e um euro, na média de cada mês. O eixo não "
+        "começa no zero, para as oscilações ficarem visíveis. Fonte: BACEN (PTAX)."
+    ),
+    "Dólar em 12 meses (%)": (
+        "A média do dólar em cada mês contra a do mesmo mês do ano anterior. Acima de"
+        " zero, o dólar ficou mais caro (o real perdeu valor); abaixo, mais barato. "
         "Fonte: BACEN."
     ),
-    "Fundos — captação líquida × Selic": (
-        "Barras: dinheiro que entrou menos o que saiu dos fundos no mês; "
-        "linha: a Selic média. Fonte: CVM e BACEN."
+    "Dívida bruta (% do PIB)": (
+        "Tudo o que o governo deve, em proporção do tamanho da economia (% do PIB). O"
+        " eixo não começa no zero, para a trajetória aparecer. Fonte: BACEN."
     ),
-    "IPCA 12m × meta de inflação": (
-        "A inflação (IPCA 12m, vermelho) comparada à meta do governo e "
-        "às suas margens de teto e piso. Fonte: IBGE e BACEN."
-    ),
-    "O que move a inflação? (variação 12 meses)": (
-        "A inflação ao lado do que costuma puxá-la: preços no atacado (IGP-M), "
-        "dólar e atividade econômica. Fonte: IBGE, FGV e BACEN."
-    ),
-    "IPCA — decomposição por grupo (12m)": (
-        "A inflação de 12 meses dividida pelos principais tipos de gasto "
-        "(alimentação, transporte, moradia…). Fonte: IBGE."
-    ),
-    "Focus — IPCA esperado × realizado × meta": (
-        "O que o mercado financeiro espera de inflação (pesquisa Focus do BC) "
-        "vs a meta e o que de fato ocorreu. Fonte: BACEN (Focus)."
-    ),
-    "Fundos — captação líquida por classe": (
-        "Dinheiro que entrou menos o que saiu dos fundos a cada mês, "
-        "separado por tipo de fundo. Fonte: CVM."
-    ),
-    "Fundos — % que supera o CDI (12 meses)": (
-        "Que fração dos fundos rendeu mais que o CDI (referência da renda fixa) "
-        "nos últimos 12 meses. Fonte: CVM."
-    ),
-    "PIX — per capita por UF (último mês)": (
-        "Estados ordenados por quanto cada habitante movimenta em PIX, "
-        "com o valor médio e a população. Fonte: BACEN e IBGE."
-    ),
-    "Juro real — ex-ante × ex-post": (
-        "Três formas de medir o juro descontada a inflação: contra a esperada, "
-        "contra a ocorrida e o juro de equilíbrio. Fonte: BACEN."
-    ),
-    "Expectativas — desancoragem (Focus ano seguinte − meta)": (
-        "O quanto a inflação esperada pelo mercado se afasta da meta — "
-        "termômetro da confiança no Banco Central. Fonte: BACEN (Focus)."
-    ),
-    "IPCA cheio × núcleo × difusão": (
-        "Inflação cheia vs o 'núcleo' (sem os itens que mais oscilam) "
-        "e o % de produtos com preço em alta. Fonte: IBGE e BACEN."
-    ),
-    "Fiscal — dívida bruta × resultado primário (% PIB)": (
-        "A dívida do governo (% do PIB, linha) e se as contas do ano fecham "
-        "no azul ou no vermelho (barras). Fonte: BACEN."
-    ),
-    "PIX per capita — mapa do Brasil (último mês)": (
-        "Mapa do Brasil colorido por quanto cada habitante movimenta em PIX, "
-        "estado a estado. Fonte: BACEN e IBGE."
-    ),
-    "Regra de Taylor — Selic sugerida × praticada": (
-        "A Selic praticada vs a que um modelo econômico clássico "
-        "(a Regra de Taylor) recomendaria. Fonte: BACEN/IBGE."
-    ),
-    "Dinâmica da dívida — r × g": (
-        "Juro real (r) vs crescimento da economia (g): se o juro supera o crescimento "
-        "e a dívida é alta, ela cresce sozinha. Fonte: BACEN/IBGE."
-    ),
-    "Curva de Phillips — desemprego × inflação": (
-        "A relação entre desemprego e inflação: quando o desemprego cai demais, "
-        "a inflação tende a subir. Fonte: IBGE."
-    ),
-    "PIX — pessoas físicas × jurídicas (volume pago)": (
-        "Volume pago por PIX a cada mês, separando pessoas (CPF) de empresas (CNPJ). "
+    "Resultado primário em 12 meses (% do PIB)": (
+        "Receitas menos despesas do governo central em 12 meses, sem contar os juros "
+        "da dívida. Acima de zero = superávit (sobrou); abaixo = déficit (faltou). "
         "Fonte: BACEN."
     ),
-    "Fundos — cotistas × nº de fundos (indústria)": (
-        "Número de investidores (linha) vs a quantidade de fundos disponíveis "
-        "no mercado. Fonte: CVM."
+    "Volume de PIX por mês (R$ trilhões)": (
+        "Quanto dinheiro circulou por PIX a cada mês, em trilhões de reais (só meses "
+        "já fechados). Fonte: BACEN."
     ),
-    "🔗 Origem dos dados": (
-        "Quando cada fonte foi atualizada pela última vez e o link para os dados "
-        "originais (BACEN, CVM, IBGE)."
+    "PIX das pessoas por habitante — 10 maiores (R$)": (
+        "Os dez estados em que as pessoas físicas mais pagam por PIX, por habitante, "
+        "no último mês fechado. Não entram as empresas, que respondem pela maior "
+        "parte do volume. Fonte: BACEN e IBGE."
     ),
-    "Fundos — % que supera o CDI por classe (12 meses)": (
-        "Dos fundos de cada tipo (Ações, Multimercado, Renda Fixa…), que fração "
-        "rendeu mais que o CDI em 12 meses. Fonte: CVM e BACEN."
+    "Quem paga (% do valor)": (
+        "Fatia do valor pago por PIX que vem de empresas (CNPJ) e de pessoas (CPF), "
+        "no último mês fechado. Fonte: BACEN."
     ),
-    "Fundos — quais superam o CDI (12 meses)": (
-        "Todos os fundos acessíveis (ao menos 100 cotistas e R$10 mi de patrimônio) "
-        "que superaram o CDI no último ano, ordenados pela vantagem. "
-        "'Acima do CDI' = diferença em pontos percentuais. Fonte: CVM e BACEN."
+    "Em que região (% do valor)": (
+        "Fatia de cada região no valor pago por PIX no último mês fechado (as cinco "
+        "somam 100%). Fonte: BACEN."
+    ),
+    "Patrimônio dos fundos (R$ trilhões)": (
+        "Tamanho da indústria de fundos: o valor sem dupla contagem (sem contar duas "
+        "vezes o dinheiro de fundos que aplicam em outros fundos) e o valor bruto "
+        "somado. A linha sem dupla contagem é interrompida nos meses em que a "
+        "carteira de cotas da CVM está incompleta. Fonte: CVM."
+    ),
+    "Captação líquida por mês (R$ bilhões)": (
+        "Aplicações menos resgates a cada mês, somando todos os fundos: acima de "
+        "zero, entrou mais dinheiro do que saiu. Inclui fundos que aplicam em outros "
+        "fundos, então parte do fluxo aparece mais de uma vez. Fonte: CVM."
+    ),
+    "Fundos que superam o CDI em 12 meses (%)": (
+        "Que fração dos fundos rendeu mais que o CDI (referência da renda fixa) nos "
+        "12 meses anteriores, mês a mês. Fonte: CVM e BACEN."
+    ),
+    "Quem supera o CDI, por tipo de fundo (%)": (
+        "Dos fundos de cada tipo, que fração rendeu mais que o CDI em 12 meses "
+        "(último mês disponível). Não inclui os FMP-FGTS, fundos de privatização que "
+        "só recebem recursos do FGTS. Fonte: CVM e BACEN."
+    ),
+    "De onde vêm os dados": (
+        "Cada fonte do painel, o que ela traz, até quando vai o dado mais recente e o"
+        " link para os dados originais (BACEN, IBGE, CVM)."
     ),
 }
 
 DASHBOARD_DESC = (
-    "Painel de indicadores macroeconômicos do Brasil — atualizado automaticamente a "
-    "partir de fontes oficiais (BACEN, CVM, IBGE). Reúne juros (Selic, IPCA, juro real), "
-    "câmbio, PIX, fundos de investimento e análises econômicas aplicadas "
-    "(Regra de Taylor, dinâmica da dívida r×g, Curva de Phillips)."
+    "Painel da economia brasileira para o leitor leigo, atualizado automaticamente a "
+    "partir de fontes oficiais (BACEN, IBGE, CVM). É organizado por perguntas — a "
+    "inflação está dentro da meta? quanto custa o dinheiro? quanto vale o real? as "
+    "contas do governo fecham? como o brasileiro paga? onde o brasileiro investe? — e "
+    "cada aba abre com a resposta em uma linha, escrita por regra a partir dos dados."
 )
 
 # ---------------------------------------------------------------------------
@@ -219,7 +215,9 @@ def login() -> str:
     return r["accessToken"]
 
 
-def patch_description(tok, entity_type: str, entity_id: str, current_desc: str, new_desc: str) -> int:
+def patch_description(
+    tok, entity_type: str, entity_id: str, current_desc: str, new_desc: str
+) -> int:
     """Aplica PATCH de /description no entity. Retorna o status HTTP."""
     op = "replace" if current_desc.strip() else "add"
     ops = [{"op": op, "path": "/description", "value": new_desc}]
@@ -311,8 +309,10 @@ def main() -> None:
 
     # ---- Relatório ----
     print("\n" + "=" * 60)
-    print(f"RESULTADO: {matched}/{len(charts)} charts descritos, "
-          f"{dash_updated}/{len(dashboards)} dashboards descritos.")
+    print(
+        f"RESULTADO: {matched}/{len(charts)} charts descritos, "
+        f"{dash_updated}/{len(dashboards)} dashboards descritos."
+    )
     if unmatched:
         print(f"\nATENÇÃO — {len(unmatched)} chart(s) no OM sem legenda no CHART_DESC:")
         for t in unmatched:

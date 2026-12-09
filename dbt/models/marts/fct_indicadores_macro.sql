@@ -1,5 +1,8 @@
 -- Daily wide table of Brazilian macro indicators, one row per observation date.
--- juro_real_12m (ex-post real interest rate) = Selic target − 12-month IPCA.
+-- juro_real_12m (ex-post real interest rate) = Fisher: (1+Selic)/(1+IPCA 12m) − 1,
+-- the same formula fct_focus_ipca_mensal uses. Plain subtraction (Selic − IPCA)
+-- overstates it by ~0.4 p.p. at today's rates and disagreed with the ex-post
+-- line charted right below the KPI.
 -- IPCA series are monthly, so they are forward-filled to align with daily series.
 -- FX statistics (30d moving average and 30d annualized volatility of daily log
 -- returns) are computed over business days only (dates with a USD quote).
@@ -57,7 +60,8 @@ SELECT f.obs_date,
        f.eur_brl,
        round(s.usd_mm30::numeric, 4)        AS usd_mm30,
        round(s.usd_vol_30d_aa::numeric, 2)  AS usd_vol_30d_aa,
-       round(f.selic_meta - f.ipca_12m_ff, 2) AS juro_real_12m
+       round((((1 + f.selic_meta / 100.0) / (1 + f.ipca_12m_ff / 100.0) - 1)
+              * 100)::numeric, 2)             AS juro_real_12m
 FROM ffilled f
 LEFT JOIN fx_stats s USING (obs_date)
 -- raw SGS is backfilled to 2018 so the 30d windows above have a full lookback;

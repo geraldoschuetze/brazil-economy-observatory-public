@@ -7,8 +7,8 @@ models:
       por data de observação. Combina taxas de juro (Selic meta, Selic efetiva,
       CDI), inflação (IPCA mensal e acumulado 12m, com forward-fill para alinhar
       a série mensal ao calendário diário), câmbio (USD/BRL e EUR/BRL com média
-      móvel e volatilidade de 30 dias) e o juro real ex-post (Selic meta menos
-      IPCA 12m). É a tabela-base de referência de mercado para os demais marts.
+      móvel e volatilidade de 30 dias) e o juro real ex-post (Selic meta
+      descontada do IPCA 12m pela equação de Fisher). É a tabela-base de referência de mercado para os demais marts.
     columns:
       - name: obs_date
         description: "Data de observação (granularidade diária). Chave primária do modelo."
@@ -43,7 +43,7 @@ models:
       - name: usd_vol_30d_aa
         description: "Volatilidade anualizada do USD/BRL nos últimos 30 dias úteis (desvio-padrão dos log-retornos diários × √252 × 100), em % a.a."
       - name: juro_real_12m
-        description: "Juro real ex-post aproximado: Selic meta menos IPCA acumulado 12m (com forward-fill), em pontos percentuais."
+        description: "Juro real ex-post (% a.a.): Selic meta descontada do IPCA acumulado 12m (com forward-fill) pela equação de Fisher — (1+Selic)/(1+IPCA) − 1."
         meta:
           om_glossario: "Juro real ex-post"
 
@@ -189,7 +189,7 @@ models:
       - name: estado
         description: "Nome da UF por extenso (ex.: 'São Paulo')."
       - name: uf_iso
-        description: "Código ISO 3166-2 da UF no formato 'BR-XX' (ex.: 'BR-SP'), usado pelo mapa do Brasil no Superset."
+        description: "Código ISO 3166-2 da UF no formato 'BR-XX' (ex.: 'BR-SP'), pronto para ser a chave de um mapa por estado."
       - name: sigla_regiao
         description: "Sigla da macrorregião geográfica (N, NE, CO, SE, S)."
       - name: regiao
@@ -247,18 +247,21 @@ models:
       tabelas.
     tests:
       # Formato longo: cada estado aparece 1x por tipo_pessoa (CPF/CNPJ), entao
-      # "Estado" NAO e unico sozinho — o grao real e ("Estado", tipo_pessoa).
+      # estado NAO e unico sozinho — o grao real e (estado, tipo_pessoa).
       - unique_combination:
           name: unique_fct_pix_per_capita_rank_estado_tipo_pessoa
-          combination_of_columns: ['"Estado"', 'tipo_pessoa']
+          combination_of_columns: ['estado', 'tipo_pessoa']
     columns:
-      - name: Estado
-        quote: true  # alias is double-quoted in the model ("Estado"); without this dbt emits unquoted `Estado` and Postgres folds it to `estado` -> "column does not exist"
+      # Colunas físicas em minúscula/sem aspas: assim o teste do dbt E o conector
+      # dbt do OpenMetadata conseguem referenciá-las (uma coluna quotada mixed-case
+      # "Estado" fazia o OM rejeitar o test case: `Invalid column name "Estado"`).
+      # O rótulo amigável "Estado"/"Região" volta como label da coluna no Superset.
+      - name: estado
         description: "Nome da UF por extenso (ex.: 'São Paulo')."
         tests: [not_null]
       - name: uf_iso
-        description: "Código ISO 3166-2 da UF no formato 'BR-XX', chave para o mapa do Brasil no Superset."
-      - name: Região
+        description: "Código ISO 3166-2 da UF no formato 'BR-XX', pronto para ser a chave de um mapa por estado."
+      - name: sigla_regiao
         description: "Sigla da macrorregião geográfica (N, NE, CO, SE, S)."
       - name: tipo_pessoa
         description: "Tipo de pagador: 'CPF (pessoa física)' ou 'CNPJ (pessoa jurídica)'."
@@ -397,6 +400,13 @@ models:
       outro fundo do universo. Aqui subtrai-se exatamente esse montante (via
       CDA BLC_2), obtendo uma cifra comparável ao dado ANBIMA (aproximadamente
       R$10–11 tri versus ~R$13 tri bruto).
+      Só entram meses COMPLETOS: a CVM segue recebendo as carteiras de um mês
+      por semanas, então o mês mais recente do arquivo traz só uma fração dos
+      fundos. Um mês é publicado quando seu número de fundos atinge ao menos 90%
+      do maior número entre os três meses anteriores.
+      O PL consolidado fica NULO quando o arquivo de cotas do mês está
+      incompleto (cotas/PL bruto abaixo de 75% da maior razão dos três meses
+      anteriores): subtrair só parte das cotas inflaria o consolidado.
     columns:
       - name: mes
         description: "Mês de referência como data (primeiro dia do mês, YYYY-MM-DD)."
@@ -409,7 +419,7 @@ models:
       - name: vl_cotas_universo
         description: "Valor de mercado das cotas de fundos-alvo que estão dentro do próprio universo (R$): montante a ser subtraído para evitar a dupla contagem de fundos de fundos."
       - name: pl_consolidado
-        description: "Patrimônio líquido consolidado da indústria (R$): pl_bruto − vl_cotas_universo. Comparável à metodologia ANBIMA."
+        description: "Patrimônio líquido consolidado da indústria (R$): pl_bruto − vl_cotas_universo. Comparável à metodologia ANBIMA. Nulo nos meses em que o arquivo de cotas (CDA BLC_2) está incompleto."
         meta:
           om_glossario: "PL consolidado"
         tests: [non_negative]
@@ -480,7 +490,7 @@ models:
       - name: estado
         description: "Nome da UF por extenso (ex.: 'São Paulo')."
       - name: uf_iso
-        description: "Código ISO 3166-2 da UF no formato 'BR-XX' (ex.: 'BR-SP'), chave para o mapa do Brasil no Superset."
+        description: "Código ISO 3166-2 da UF no formato 'BR-XX' (ex.: 'BR-SP'), pronto para ser a chave de um mapa por estado."
       - name: sigla_regiao
         description: "Sigla da macrorregião geográfica (N, NE, CO, SE, S)."
       - name: regiao
