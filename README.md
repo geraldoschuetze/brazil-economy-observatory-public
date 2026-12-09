@@ -180,12 +180,12 @@ automated by GitHub Actions. To pause/resume the local stack between sessions, s
 - [x] Project scaffolding (compose, warehouse bootstrap, secrets handling)
 - [x] `ingest_sgs` DAG — macro indicators (Selic, IPCA, FX) with 2020+ backfill
 - [x] `ingest_pix` · `ingest_focus` · `ingest_cvm_funds` · `ingest_ipca_aberturas` DAGs
-- [x] Public "Pulso da Economia Brasileira" Superset dashboard (dashboard-as-code, ~29 charts + choropleth map)
+- [x] Public "Economia Brasileira" Superset dashboard (dashboard-as-code): eight tabs, one per question, each opening with a one-line answer written by rule from the data; ~30 charts
 - [x] CI (ruff + DAG validation + pytest + dbt parse) and CD (push → VM) via GitHub Actions
 - [x] Production deploy on Oracle Cloud ARM VM, running 24/7
 - [x] **dbt transformation layer** — staging + marts as models, 51 data-quality tests, source freshness
 - [x] **Unit tests + failure alerting** for the ingestion DAGs
-- [x] **Native dashboard filters** (period + region) and **OpenMetadata** catalog/lineage
+- [x] **Native dashboard filter** (period) and **OpenMetadata** catalog/lineage
 - [x] **Consolidated fund PL** via CVM **CDA** netting — removes fund-of-funds double counting
 - [x] **`om_ingest` DAG** + read-only public catalog — automates the OpenMetadata refresh (native pipelines triggered after `dbt_transform`), CI/CD-driven on QA and PROD
 - [x] **Custom domain + HTTPS via Cloudflare Tunnel** — Superset + OpenMetadata served over TLS at `*.geraldoschuetze.com`; the VM keeps no inbound web ports open

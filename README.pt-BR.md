@@ -180,12 +180,12 @@ entre sessões, veja [docs/runbook-stack-onoff.md](docs/runbook-stack-onoff.md).
 - [x] Scaffolding do projeto (compose, bootstrap do warehouse, gestão de segredos)
 - [x] DAG `ingest_sgs` — indicadores macro (Selic, IPCA, câmbio) com backfill desde 2020
 - [x] DAGs `ingest_pix` · `ingest_focus` · `ingest_cvm_funds` · `ingest_ipca_aberturas`
-- [x] Dashboard público "Pulso da Economia Brasileira" no Superset (dashboard-as-code, ~29 gráficos + mapa coroplético)
+- [x] Dashboard público "Economia Brasileira" no Superset (dashboard-as-code): oito abas, uma por pergunta, cada uma abrindo com a resposta em uma linha, escrita por regra a partir dos dados; ~30 gráficos
 - [x] CI (ruff + validação de DAGs + pytest + dbt parse) e CD (push → VM) via GitHub Actions
 - [x] Deploy de produção na VM ARM da Oracle Cloud, rodando 24/7
 - [x] **Camada de transformação dbt** — staging + marts como models, 51 testes de qualidade, freshness
 - [x] **Testes unitários + alerta de falha** nas DAGs de ingestão
-- [x] **Filtros nativos no dashboard** (período + região) e **catálogo/linhagem OpenMetadata**
+- [x] **Filtro nativo no dashboard** (período) e **catálogo/linhagem OpenMetadata**
 - [x] **PL de fundos consolidado** via netting da **CDA** da CVM — remove a dupla contagem de fundos de cotas
 - [x] **DAG `om_ingest`** + catálogo público somente-leitura — automatiza a atualização do OpenMetadata (pipelines nativos disparados após o `dbt_transform`), via CI/CD em QA e PROD
 - [x] **Domínio próprio + HTTPS via Cloudflare Tunnel** — Superset + OpenMetadata servidos sobre TLS em `*.geraldoschuetze.com`; a VM não mantém nenhuma porta web de entrada aberta
